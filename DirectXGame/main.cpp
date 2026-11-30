@@ -3,6 +3,7 @@
 #include "TitleScene.h"
 #include "GameClear.h"
 #include "GameOver.h"
+#include <memory>
 #include <Windows.h>
 
 using namespace KamataEngine;
@@ -11,6 +12,9 @@ TitleScene* titleScene = nullptr;
 GameScene* gameScene = nullptr;
 GameClear* gameClear = nullptr;
 GameOver* gameOver = nullptr;
+
+// 現在のシーンを保持する
+std::unique_ptr<IScene> currentScene = std::make_unique<TitleScene>();
 
 enum class Scene 
 {
@@ -95,40 +99,12 @@ void ChangeScene()
 
 void UpdataScene() 
 {
-	switch (scene) 
-	{
-	case Scene::kTitle:
-		titleScene->Update();
-		break;
-	case Scene::kGame:
-		gameScene->Update();
-		break;
-	case Scene::kClear:
-		gameClear->Update();
-		break;
-	case Scene::kOver:
-		gameOver->Update();
-		break;
-	}
+	currentScene->Update();
 }
 
 void DrawScene() 
 {
-	switch (scene) 
-	{
-	case Scene::kTitle:
-		titleScene->Draw();
-		break;
-	case Scene::kGame:
-		gameScene->Draw();
-		break;
-	case Scene::kClear:
-		gameClear->Draw();
-		break;
-	case Scene::kOver:
-		gameOver->Draw();
-		break;
-	}
+	currentScene->Draw();
 }
 
 // Windowsアプリでのエントリーポイント(main関数)
@@ -138,6 +114,9 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int)
 	KamataEngine::Initialize();
 
 	DirectXCommon* dxCommon = DirectXCommon::GetInstance();
+
+	currentScene = std::make_unique<GameScene>();
+	currentScene->Initialize();
 
 	scene = Scene::kTitle;
 	titleScene = new TitleScene;

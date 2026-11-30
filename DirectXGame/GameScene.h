@@ -6,26 +6,27 @@
 #include "Boss.h"
 #include "Skydome.h"
 #include "Fade.h"
+#include "IScene.h"
 #include <KamataEngine.h>
 
 using namespace KamataEngine;
 
 // ゲームシーン
-class GameScene 
+class GameScene : public IScene
 {
 public:
 
+	//デストラクタ
+	~GameScene() override;
+
 	// 初期化
-	void Initialize();
+	void Initialize() override;
 
 	// 更新
-	void Update();
+	void Update() override;
 
 	// 描画
-	void Draw();
-
-	//デストラクタ
-	~GameScene();
+	void Draw() override;
 
 	// 演出完了後にゲームクリアへ進む
     // 同時に死亡した場合はゲームオーバーを優先

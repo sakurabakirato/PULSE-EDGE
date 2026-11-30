@@ -2,24 +2,27 @@
 #include "Fade.h"
 #include "Update.h"
 #include "Math.h"
+#include "IScene.h"
 #include <KamataEngine.h>
 
 using namespace KamataEngine;
 /// <summary>
 /// タイトルシーン
 /// </summary>
-class TitleScene
+class TitleScene : public IScene
 {
 public:
 
 	//デストラクタ
-	~TitleScene();
+	~TitleScene() override;
+
+	void Initialize() override;
 	//初期化
 	void Initialize(bool useTransition = true);
 	//更新
-	void Update();
+	void Update() override;
 	//描画
-	void Draw();
+	void Draw() override;
 	//デスフラグのgetter
 	bool IsFinished() const { return finished_; }
 
