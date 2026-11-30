@@ -4,6 +4,7 @@
 #include "MapChipField.h"
 #include "Math.h"
 #include "Player.h"
+#include "ICharacter.h"
 #include <list>
 #include <array>
 
@@ -11,7 +12,7 @@ using namespace KamataEngine;
 
 class Player;
 
-class Boss
+class Boss : public ICharacter
 {
 private:
     DeathParticles *phaseFx_=nullptr;
@@ -25,22 +26,23 @@ public:
 	/// <summary>
 	/// 更新
 	/// </summary>
-	void Update();
+	void Update() override;
 
 	/// <summary>
 	/// 描画
 	/// </summary>
-	void Draw();
+	void Draw() override;
 	void BeginIntroPose();
 	bool UpdateIntroPose();
 	void EndIntroPose();
 	// 通常のModel::PostDraw()の後に呼ぶ。
 	void DrawIntroShockwaves();
 
-	
-	AABB GetAABB();
 	// ワールド座標を取得
-	Vector3 GetWorldPosition();
+	Vector3 GetWorldPosition() override;
+
+	AABB GetAABB() override;
+
 	// 衝突応答
 	void OnCollision(Player* player);
 
@@ -62,7 +64,7 @@ public:
 	}
 
 	//ボスのHPが0以下なら死ぬ
-	bool IsDead() const 
+	bool IsDead() const override
 	{ 
 		return isDead; 
 	}

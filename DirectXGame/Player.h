@@ -4,6 +4,7 @@
 #include "MapChipField.h"
 #include "Math.h"
 #include "UpDate.h"
+#include "ICharacter.h"
 
 #include <algorithm>
 #include <array>
@@ -16,7 +17,7 @@ using namespace KamataEngine;
 
 class Boss;
 
-class Player 
+class Player : public ICharacter
 {
 private:
     DeathParticles *dodgeFx_=nullptr, *impactFx_=nullptr;
@@ -24,7 +25,7 @@ public:
     void SetCombatParticles(DeathParticles* a, DeathParticles* b){ dodgeFx_=a; impactFx_=b; }
 
 	//デストラクタ
-	~Player();
+	~Player() override;
 
 	// 左右
 	enum class LRDirection 
@@ -72,7 +73,7 @@ public:
 	/// <summary>
 	/// 更新
 	/// </summary>
-	void Update();
+	void Update() override;
 	// 登場演出専用。キー入力や攻撃を処理せず、移動・重力・接地だけを更新。
 	bool UpdateEntrance(float targetX);
 	void StopEntrance();
@@ -80,7 +81,7 @@ public:
 	/// <summary>
 	/// 描画
 	/// </summary>
-	void Draw();
+	void Draw() override;
 	// GameSceneのModel::PostDraw()の直後、Sprite描画より前に呼ぶ。
 	void DrawAttackEffects();
 
@@ -93,11 +94,11 @@ public:
 	// 02_07 スライド4枚目
 	void SetMapChipField(MapChipField* mapChipField) { mapChipField_ = mapChipField; }
 
-	// 02_10 10枚目 ワールド座標を取得
-	Vector3 GetWorldPosition();
+	// ワールド座標を取得
+	Vector3 GetWorldPosition() override;
 
 	// AABBを取得
-	AABB GetAABB();
+	AABB GetAABB() override;
 	// 攻撃判定を取得
 	AABB GetAttackAABB();
 
@@ -106,7 +107,7 @@ public:
 	void OnBulletCollision(); // ボスの弾の当たり判定
 
 	// 02_12 11枚目 デスフラグ
-	bool IsDead() const { return isDead_; }
+	bool IsDead() const override { return isDead_; }
 	int GetHp() const { return hp_; }
 
 	//攻撃中かどうかを確認する

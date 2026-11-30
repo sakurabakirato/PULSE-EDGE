@@ -2,6 +2,7 @@
 #define NOMINMAX
 #endif
 #include "GameScene.h"
+#include "ICharacter.h"
 #include <cmath>
 #include <algorithm>
 
@@ -638,8 +639,17 @@ void GameScene::UpdatePlay()
 	// 通常プレイ中だけキャラクターと当たり判定を更新する
 	if (phaseAtStart == Phase::kPlay && phase_ == Phase::kPlay)
 	{
-		player_->Update();
-		boss_->Update();
+		// 基底クラスのポインタで両者を扱う
+		ICharacter* characters[] = 
+		{
+			player_,
+			boss_,
+		};
+
+		for (ICharacter* character : characters)
+		{
+			character->Update();
+		}
 
 		CheckAllCollisions();
 		ChangePhase();
@@ -656,10 +666,7 @@ void GameScene::UpdateDeath()
 		{
 			phase_ = Phase::kGameOver;
 
-			fade_->Start(
-				Fade::Status::FadeOut,
-				0.25f
-			);
+			fade_->Start(Fade::Status::FadeOut, 0.25f);
 		}
 	}
 }
@@ -694,8 +701,7 @@ void GameScene::UpdateGameOver()
 	}
 
 	// 計算した透明度を見た目へ反映する
-	gameOverOverlay_->SetColor(
-		{ 0.0f, 0.0f, 0.0f, gameOverAlpha_ });
+	gameOverOverlay_->SetColor({ 0.0f, 0.0f, 0.0f, gameOverAlpha_ });
 	// 暗幕が表示された後、新しくSPACEを押したらタイトルへ戻る
 	if (!Input::GetInstance()->PushKey(DIK_SPACE))
 	{
@@ -827,8 +833,7 @@ void GameScene::UpdateClear()
 
 		// 大きく登場して、少し行き過ぎてから収まる
 		const float u = t - 1.0f;
-		const float ease =
-			1.0f + 2.70158f * u * u * u + 1.70158f * u * u;
+		const float ease = 1.0f + 2.70158f * u * u * u + 1.70158f * u * u;
 
 		const float scale = 2.0f + 0.8f * (1.0f - ease);
 

@@ -98,9 +98,7 @@ void Player::InputMove()
 	}
 
 	// 左Shiftを押すと回避ダッシュを開始
-	if (Input::GetInstance()->TriggerKey(DIK_LSHIFT) &&
-		dashCooldownTimer_ <= 0.0f &&
-		!airDashUsed_)
+	if (Input::GetInstance()->TriggerKey(DIK_LSHIFT) && dashCooldownTimer_ <= 0.0f && !airDashUsed_)
 	{
 		isDashing_ = true;
 		dashTimer_ = kDashDuration;
