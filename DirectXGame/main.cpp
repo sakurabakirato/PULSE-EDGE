@@ -3,18 +3,14 @@
 #include "TitleScene.h"
 #include "GameClear.h"
 #include "GameOver.h"
+#include "IScene.h"
 #include <memory>
 #include <Windows.h>
 
 using namespace KamataEngine;
 
-TitleScene* titleScene = nullptr;
-GameScene* gameScene = nullptr;
-GameClear* gameClear = nullptr;
-GameOver* gameOver = nullptr;
-
-// 現在のシーンを保持する
-std::unique_ptr<IScene> currentScene = std::make_unique<TitleScene>();
+// エンジンの初期化後に、最初のシーンを作る
+std::unique_ptr<IScene> currentScene;
 
 enum class Scene 
 {
@@ -28,73 +24,69 @@ enum class Scene
 // 現在シーン（型）
 Scene scene = Scene::kUnknown;
 
-void ChangeScene() 
+void ChangeScene()
 {
+    switch (scene)
+    {
+    case Scene::kTitle:
+    {
+        auto* title = static_cast<TitleScene*>(currentScene.get());
 
-	switch (scene)
-	{
-	case Scene::kTitle:
-		if (titleScene->IsFinished())
-		{
-			// シーン変更
-			scene = Scene::kGame;
-			delete titleScene;
-			titleScene = nullptr;
-			gameScene = new GameScene;
-			gameScene->Initialize();
-		}
-		break;
+        if (title->IsFinished())
+        {
+            currentScene.reset(); // 古いシーンを破棄
 
-	case Scene::kGame:
-		if (gameScene->IsReturnToTitleRequested())
-		{
-			delete gameScene;
-			gameScene = nullptr;
+            currentScene = std::make_unique<GameScene>();
+            currentScene->Initialize();
 
-			titleScene = new TitleScene();
-			titleScene->Initialize();
-			scene = Scene::kTitle;
-			break;
-		}
+            scene = Scene::kGame;
+        }
+        break;
+    }
 
-		// ゲームをクリアした
-		if (gameScene->IsFinished())
-		{
-			// ゲームクリアへ変更
-			scene = Scene::kClear;
+    case Scene::kGame:
+    {
+        auto* game = static_cast<GameScene*>(currentScene.get());
 
-			gameClear = new GameClear();
-			gameClear->Initialize();
+        if (game->IsReturnToTitleRequested())
+        {
+            currentScene.reset();
 
-			delete gameScene;
-			gameScene = nullptr;
-		}
-		break;
-	case Scene::kClear:
-		if (gameClear && gameClear->IsFinished())
-		{
-			delete gameClear;
-			gameClear = nullptr;
+            currentScene = std::make_unique<TitleScene>();
+            currentScene->Initialize();
 
-			titleScene = new TitleScene();
-			titleScene->Initialize();
+            scene = Scene::kTitle;
+        } else if (game->IsFinished())
+        {
+            currentScene.reset();
 
-			scene = Scene::kTitle;
-		}
-		break;
-	case Scene::kOver:
-		if (gameOver && gameOver->IsFinished())
-		{
-			delete gameOver;
-			gameOver = nullptr;
+            currentScene = std::make_unique<GameClear>();
+            currentScene->Initialize();
 
-			titleScene = new TitleScene();
-			titleScene->Initialize();
+            scene = Scene::kClear;
+        }
+        break;
+    }
 
-			scene = Scene::kTitle;
-		}
-		break;
-	}
+    case Scene::kClear:
+    {
+        auto* clear = static_cast<GameClear*>(currentScene.get());
+
+        if (clear->IsFinished())
+        {
+            currentScene.reset();
+
+            currentScene = std::make_unique<TitleScene>();
+            currentScene->Initialize();
+
+            scene = Scene::kTitle;
+        }
+        break;
+    }
+
+    default:
+        break;
+    }
 }
 
 void UpdataScene() 
@@ -115,12 +107,11 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int)
 
 	DirectXCommon* dxCommon = DirectXCommon::GetInstance();
 
-	currentScene = std::make_unique<GameScene>();
-	currentScene->Initialize();
 
 	scene = Scene::kTitle;
-	titleScene = new TitleScene;
-	titleScene->Initialize(false);
+	currentScene = std::make_unique<TitleScene>();
+	currentScene->Initialize();
+
 
 	// メインループ
 	while (true) 
@@ -148,14 +139,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int)
 		dxCommon->PostDraw();
 	}
 
-	// 各種解放
-	delete titleScene;
-	delete gameScene;
-	delete gameClear;
-	delete gameOver;
-
-	// nullptrの代入
-	gameScene = nullptr;
+    // エンジンが終了する前にシーンを破棄する
+    currentScene.reset();
 
 	KamataEngine::Finalize();
 

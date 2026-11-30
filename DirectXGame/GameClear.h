@@ -3,21 +3,22 @@
 #include "KamataEngine.h"
 #include "UpDate.h"
 #include "Fade.h"
+#include "IScene.h"
 
 using namespace KamataEngine;
 
 
-class GameClear 
+class GameClear : public IScene
 {
 public:
 
-	~GameClear();
+	~GameClear() override;
 
-	void Initialize();
+	void Initialize() override;
 
-	void Update();
+	void Update() override;
 
-	void Draw();
+	void Draw() override;
 
 	// 02_12 26枚目
 	bool IsFinished() const 

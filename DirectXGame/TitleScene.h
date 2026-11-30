@@ -18,7 +18,7 @@ public:
 
 	void Initialize() override;
 	//初期化
-	void Initialize(bool useTransition = true);
+	void Initialize(bool useTransition);
 	//更新
 	void Update() override;
 	//描画

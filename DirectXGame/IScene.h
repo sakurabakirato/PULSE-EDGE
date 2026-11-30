@@ -1,5 +1,6 @@
 #pragma once
 
+//クラス共通の操作を管理
 class IScene
 {
 public:

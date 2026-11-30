@@ -11,6 +11,11 @@ TitleScene::~TitleScene()
 	delete fade_;
 }
 
+void TitleScene::Initialize() 
+{
+	Initialize(true); // 通常開始時の設定で、既存処理を呼ぶ
+}
+
 void TitleScene::Initialize(bool useTransition)
 {
 	finished_ = false;
