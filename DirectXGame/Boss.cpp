@@ -1,4 +1,5 @@
 ﻿#include "Boss.h"
+#include "BossStates.h"
 #include <cmath>
 #include <algorithm>
 #include <cassert>
@@ -81,7 +82,12 @@ void Boss::Initialize(Model* model, Model* bulletModel, Camera* camera, MapChipF
 	behaviorRequest = Behavior::kUnknown;
 	isCollisionDisabled = false;
 
+	state_.reset();
+	nextState_.reset();
+	useLegacyActionRequested_ = false;
+
 	ChangeAction(Action::kChoose);
+	ApplyRequestedState();
 
 	defeatVisible_ = false;
 
@@ -290,6 +296,41 @@ void Boss::Attack()
 
 void Boss::ChangeAction(Action next)
 {
+	switch (next)
+	{
+	case Action::kChoose:
+		RequestState(std::make_unique<BossChooseState>());
+		return;
+
+	case Action::kApproach:
+		RequestState(std::make_unique<BossApproachState>());
+		return;
+
+	case Action::kComboReady:
+		RequestState(std::make_unique<BossComboReadyState>());
+		return;
+
+	case Action::kComboStrike:
+		RequestState(std::make_unique<BossComboStrikeState>());
+		return;
+
+	case Action::kComboGap:
+		RequestState(std::make_unique<BossComboGapState>());
+		return;
+
+	case Action::kRecovery:
+		RequestState(std::make_unique<BossRecoveryState>());
+		return;
+
+	default:
+		break;
+	}
+
+	// 未移行の行動は、旧方式へ切り替える
+	nextState_.reset();
+	useLegacyActionRequested_ = true;
+
+
 	action_ = next;
 	actionTimer_ = 0.0f;
 	velocity_ = {};
@@ -321,38 +362,88 @@ void Boss::ChangeAction(Action next)
 
 void Boss::UpdateAction()
 {
+
+	// 初期化時や被弾時に予約された変更を反映
+	ApplyRequestedState();
+
+	dashCooldown_ = (std::max)(0.0f, dashCooldown_ - kDeltaTime);
+
+	// 移行済みの行動は、状態クラスで更新する
+	if (state_)
+	{
+		state_->Update(*this);
+		ApplyRequestedState();
+		return;
+	}
+
+	// 未移行の行動は、既存処理で更新する
 	actionTimer_ += kDeltaTime;
 
-	dashCooldown_ =
-		(std::max)(0.0f, dashCooldown_ - kDeltaTime);
+	dashCooldown_ = (std::max)(0.0f, dashCooldown_ - kDeltaTime);
 
 	switch (action_)
 	{
-	case Action::kWarpAim: case Action::kWarpFire: UpdateWarp(); break;
-    case Action::kRetreat:{
+	case Action::kWarpAim: 
+	case Action::kWarpFire: 
+		UpdateWarp(); 
+		break;
+    case Action::kRetreat:
+	{
         float t=(std::min)(1.f,actionTimer_/.23f);
         auto& p=worldTransform_.translation_;
-        p.x=start_.x+(retreat_.x-start_.x)*t; p.y=start_.y+(retreat_.y-start_.y)*t+std::sin(t*3.14159f);
-        if(t>=1.f){LockTarget(); ChangeAction(Action::kAim);} break;}
+		p.x = start_.x + (retreat_.x - start_.x) * t; p.y = start_.y + (retreat_.y - start_.y) * t + std::sin(t * 3.14159f);
+
+        if(t>=1.f)
+		{
+			LockTarget(); ChangeAction(Action::kAim);
+		} 
+		break;
+	}
     case Action::kAim:
-        if(actionTimer_ >= (secondForm_?.42f:.55f)){ChangeAction(Action::kBurst);comboContactResolved_=false;}break;
+        if(actionTimer_ >= (secondForm_?.42f:.55f))
+		{
+			ChangeAction(Action::kBurst);comboContactResolved_=false;
+		}
+		break;
     case Action::kBurst:
-        if(actionTimer_>=.16f)ChangeAction(Action::kRecovery); break;
+        if(actionTimer_>=.16f)ChangeAction(Action::kRecovery); 
+		break;
     case Action::kPhaseShift:
-        if(UpdateIntroPose()){ secondForm_=true; hp_=kMaxHp; if(phaseFx_) phaseFx_->Emit(DeathParticles::Effect::Release,worldTransform_.translation_); overdrive_=true; pattern_=0; ChangeAction(Action::kChoose); }
+        if(UpdateIntroPose())
+		{ 
+			secondForm_=true; hp_=kMaxHp; 
+			if(phaseFx_) phaseFx_->Emit(DeathParticles::Effect::Release,worldTransform_.translation_); 
+			overdrive_=true; 
+			pattern_=0; 
+			ChangeAction(Action::kChoose); 
+		}
         break;
-    case Action::kDive:{
-        auto& p=worldTransform_.translation_;
-        float t=(std::min)(1.f,actionTimer_/.55f);
-        p.x=start_.x+(target_.x-start_.x)*t;
-        float peak=(std::max)(start_.y,target_.y)+3.f;
-        p.y=start_.y+(peak-start_.y)*t;
-        if(actionTimer_>.75f){float v=(std::min)(1.f,(actionTimer_-.75f)/.2f);p.y=peak+(target_.y-peak)*v*v;}
-        if(actionTimer_>=.96f){
-            for(int sign : {-1,1}){ bullets_.emplace_back(); auto& w=bullets_.back(); w.worldTransform.Initialize(); w.worldTransform.translation_=p; w.worldTransform.scale_={.45f,.24f,.25f}; w.velocity.x=sign*.18f; }
+    case Action::kDive:
+	{
+		auto& p = worldTransform_.translation_;
+		float t = (std::min)(1.f, actionTimer_ / .55f);
+		p.x = start_.x + (target_.x - start_.x) * t;
+		float peak = (std::max)(start_.y, target_.y) + 3.f;
+		p.y = start_.y + (peak - start_.y) * t;
+        if(actionTimer_>.75f)
+		{
+			float v = (std::min)(1.f, (actionTimer_ - .75f) / .2f); p.y = peak + (target_.y - peak) * v * v;
+		}
+        if(actionTimer_>=.96f)
+		{
+            for(int sign : {-1,1})
+			{ 
+				bullets_.emplace_back();
+				auto& w = bullets_.back();
+				w.worldTransform.Initialize();
+				w.worldTransform.translation_ = p;
+				w.worldTransform.scale_ = { .45f,.24f,.25f };
+				w.velocity.x = sign * .18f;
+			}
             ChangeAction(Action::kRecovery);
         }
-        break;}
+        break;
+	}
     case Action::kChoose:
 		ChooseAction();
 		break;
@@ -396,6 +487,9 @@ void Boss::UpdateAction()
 		UpdateComboGap();
 		break;
 	}
+
+	ApplyRequestedState();
+
 }
 
 void Boss::UpdateDashReady()
@@ -574,26 +668,18 @@ void Boss::Update()
 
 					if (velocityLength > 0.0f)
 					{
-						bullet.velocity.x =
-							bullet.velocity.x /
-							velocityLength *
-							homingSpeed;
+						bullet.velocity.x = bullet.velocity.x / velocityLength * homingSpeed;
 
-						bullet.velocity.y =
-							bullet.velocity.y /
-							velocityLength *
-							homingSpeed;
+						bullet.velocity.y = bullet.velocity.y / velocityLength * homingSpeed;
 					}
 				}
 			}
 		
 			// 移動前の位置を保存
-			Vector3 previousPosition =
-				bullet.worldTransform.translation_;
+			Vector3 previousPosition = bullet.worldTransform.translation_;
 
 			// 弾を移動
-			bullet.worldTransform.translation_ +=
-				bullet.velocity;
+			bullet.worldTransform.translation_ += bullet.velocity;
 
 			// ホーミング弾だけ地形との接触を確認
 			if (bullet.homing)
@@ -762,16 +848,18 @@ void Boss::OnDamage(int amount, bool empowered)
 	if (IsVulnerable())
 	{
 		// HPを超える分は不要なので、上限を付けて2倍にする
-		amount = static_cast<int>(
-			(std::min)(static_cast<long long>(amount) * 2,
-				static_cast<long long>(hp_)));
+		amount = static_cast<int>((std::min)(static_cast<long long>(amount) * 2, static_cast<long long>(hp_)));
 	}
 
 	if (amount >= hp_)
 	{
 		hp_ = 0;
-        if(!secondForm_){
-            bullets_.clear(); hitReactionTimer_=0; BeginIntroPose(); if(phaseFx_) phaseFx_->Emit(DeathParticles::Effect::Gather,worldTransform_.translation_); ChangeAction(Action::kPhaseShift); return;
+        if(!secondForm_)
+		{
+            bullets_.clear(); hitReactionTimer_=0; BeginIntroPose(); 
+			if(phaseFx_) phaseFx_->Emit(DeathParticles::Effect::Gather,worldTransform_.translation_); 
+			ChangeAction(Action::kPhaseShift); 
+			return;
         }
         isDead = true;
 		hitReactionTimer_ = 0.0f;
@@ -787,6 +875,127 @@ void Boss::OnDamage(int amount, bool empowered)
 	UpdateRenderTransform();
 }
 
+void Boss::RequestState(std::unique_ptr<IBossState> nextState)
+{
+
+	useLegacyActionRequested_ = false;
+	nextState_ = std::move(nextState);
+
+}
+
+void Boss::ApplyRequestedState()
+{
+	if (useLegacyActionRequested_)
+	{
+		if (state_)
+		{
+			state_->Exit(*this);
+		}
+
+		state_.reset();
+		useLegacyActionRequested_ = false;
+		return;
+	}
+
+	if (nextState_)
+	{
+		if (state_)
+		{
+			state_->Exit(*this);
+		}
+
+		state_ = std::move(nextState_);
+		state_->Enter(*this);
+	}
+}
+
+void Boss::BeginComboStrike()
+{
+	previousX_ = worldTransform_.translation_.x;
+	comboContactResolved_ = false;
+}
+
+void Boss::MoveComboStrike(float elapsed)
+{
+	auto& position = worldTransform_.translation_;
+	previousX_ = position.x;
+
+	const float moveDuration = secondForm_ ? 0.13f : 0.18f;
+	const float t = (std::min)(1.0f, elapsed / moveDuration);
+
+	const float distance = (std::max)(0.0f, std::abs(target_.x - start_.x) - 0.65f);
+
+	position.x = start_.x + comboDirection_ * distance * t;
+	position.y = start_.y + (target_.y - start_.y) * t;
+}
+
+void Boss::PrepareNextComboStrike()
+{
+	++comboIndex_;
+	LockTarget();
+}
+
+void Boss::MoveApproach(float elapsed)
+{
+	auto& position = worldTransform_.translation_;
+
+	const float t = (std::min)(1.0f, elapsed / 0.38f);
+
+	position.y = start_.y + (target_.y - start_.y) * t;
+}
+
+void Boss::PrepareComboReady()
+{
+	LockTarget();
+}
+
+
+
+void Boss::EnterChooseState()
+{
+	action_ = Action::kChoose;
+	actionTimer_ = 0.0f;
+	velocity_ = {};
+}
+
+void Boss::EnterApproachState()
+{
+	action_ = Action::kApproach;
+	actionTimer_ = 0.0f;
+	velocity_ = {};
+}
+
+void Boss::EnterComboReadyState()
+{
+	action_ = Action::kComboReady;
+	actionTimer_ = 0.0f;
+	velocity_ = {};
+}
+
+void Boss::EnterComboStrikeState()
+{
+	action_ = Action::kComboStrike;
+	actionTimer_ = 0.0f;
+	velocity_ = {};
+
+	BeginComboStrike();
+}
+
+void Boss::EnterComboGapState()
+{
+	action_ = Action::kComboGap;
+	actionTimer_ = 0.0f;
+	velocity_ = {};
+}
+
+void Boss::EnterRecoveryState()
+{
+	action_ = Action::kRecovery;
+	actionTimer_ = 0.0f;
+	velocity_ = {};
+}
+
+
 void Boss::UpdateHitReaction()
 {
 	hitReactionTimer_ = (std::max)(0.0f, hitReactionTimer_ - 1.0f / 60.0f);
@@ -801,7 +1010,10 @@ void Boss::UpdateRenderTransform()
 	bodyColor_.SetColor({1.0f, 1.0f, 1.0f, 1.0f});
 
 	if(secondForm_) bodyColor_.SetColor({1.f,.2f,.6f,1.f});
-    if(action_==Action::kComboStrike){renderTransform_.rotation_.z=-comboDirection_*.3f; renderTransform_.scale_.x*=1.25f;}
+    if(action_==Action::kComboStrike)
+	{
+		renderTransform_.rotation_.z=-comboDirection_*.3f; renderTransform_.scale_.x*=1.25f;
+	}
     if (IsVulnerable() && hitReactionTimer_ <= 0.0f)
 	{
 		bodyColor_.SetColor({ 1.0f, 0.8f, 0.1f, 1.0f });
@@ -812,17 +1024,15 @@ void Boss::UpdateRenderTransform()
 		const float elapsed = kHitReactionDuration - hitReactionTimer_;
 		const float strength = hitReactionTimer_ / kHitReactionDuration;
 		// 約3往復しながら揺れを弱める。毎回元の位置から計算する。
-		renderTransform_.translation_.x += std::sin(
-			elapsed / kHitReactionDuration * 6.0f * std::numbers::pi_v<float>)
-			* kHitShakeAmplitude * strength * (empoweredHit_ ? 2.0f : 1.0f);
+		renderTransform_.translation_.x += std::sin(elapsed / kHitReactionDuration * 6.0f * std::numbers::pi_v<float>) * kHitShakeAmplitude * strength * (empoweredHit_ ? 2.0f : 1.0f);
+
 		const int flashIndex = static_cast<int>(elapsed / kHitFlashInterval);
 		if (flashIndex % 2 == 0)
 		{
 			bodyColor_.SetColor(empoweredHit_ ? Vector4{1.0f, 0.85f, 0.2f, 1.0f} : Vector4{1.0f, 0.25f, 0.25f, 1.0f});
 		}
 	}
-	renderTransform_.matWorld_ = MakeAffineMatrix(
-		renderTransform_.scale_, renderTransform_.rotation_, renderTransform_.translation_);
+	renderTransform_.matWorld_ = MakeAffineMatrix(renderTransform_.scale_, renderTransform_.rotation_, renderTransform_.translation_);
 	renderTransform_.TransferMatrix();
 }
 
@@ -878,9 +1088,7 @@ void Boss::Draw()
 			continue;
 		}
 
-		bulletModel_->Draw(
-			bullet.worldTransform,
-			*camera_);
+		bulletModel_->Draw(bullet.worldTransform, *camera_);
 	}
 }
 
@@ -903,12 +1111,18 @@ void Boss::BeginIntroPose()
 
 bool Boss::UpdateIntroPose()
 {
-	if (!introPoseActive_) { return true; }
+	if (!introPoseActive_) 
+	{ 
+		return true; 
+	}
 	introPoseTime_ = (std::min)(introPoseTime_ + 1.0f / 60.0f, kIntroPoseDuration);
 	const float t = introPoseTime_;
 	// 0～0.45秒で浮く。1.25秒から元の位置・姿勢へ戻す。
 	float amount = (std::clamp)(t / 0.45f, 0.0f, 1.0f);
-	if (t > 1.25f) { amount = 1.0f - (std::clamp)((t - 1.25f) / 0.55f, 0.0f, 1.0f); }
+	if (t > 1.25f) 
+	{ 
+		amount = 1.0f - (std::clamp)((t - 1.25f) / 0.55f, 0.0f, 1.0f); 
+	}
 	amount = amount * amount * (3.0f - 2.0f * amount);
 	const float nod = t >= 0.45f && t <= 1.25f ?
 	    std::sin((t - 0.45f) / 0.8f * 4.0f * std::numbers::pi_v<float>) : 0.0f;
@@ -922,7 +1136,10 @@ bool Boss::UpdateIntroPose()
 	{
 		const float age = t - (0.55f + 0.38f * wave);
 		introShockVisible_[wave] = age >= 0.0f && age < 0.55f;
-		if (!introShockVisible_[wave]) { continue; }
+		if (!introShockVisible_[wave]) 
+		{ 
+			continue; 
+		}
 		const float progress = age / 0.55f;
 		const float radius = 0.35f + (kShockMaxRadius - 0.35f) * progress;
 		introShockColors_[wave].SetColor({0.08f, 0.65f, 1.0f, (1.0f - progress) * 0.8f});

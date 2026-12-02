@@ -5,8 +5,10 @@
 #include "Math.h"
 #include "Player.h"
 #include "ICharacter.h"
+#include "IBossState.h"
 #include <list>
 #include <array>
+#include <memory>
 
 using namespace KamataEngine;
 
@@ -109,6 +111,38 @@ public:
 	{
 		comboContactResolved_ = true;
 	}
+
+	void RequestState(std::unique_ptr<IBossState> nextState);
+
+	void BeginComboStrike();
+
+	// 状態クラスから使う操作
+	void MoveComboStrike(float elapsed);
+
+	bool IsSecondForm() const 
+	{ 
+		return secondForm_; 
+	}
+	bool CanContinueCombo() const 
+	{
+		return secondForm_ && comboIndex_ == 0;
+	}
+
+	void PrepareNextComboStrike();
+
+	void MoveApproach(float elapsed);
+	void PrepareComboReady();
+
+	// 行動選択。後で判断部分も状態クラスへ移す
+	void ChooseAction();
+
+	// 状態開始時の共通設定
+	void EnterChooseState();
+	void EnterApproachState();
+	void EnterComboReadyState();
+	void EnterComboStrikeState();
+	void EnterComboGapState();
+	void EnterRecoveryState();
 
 private:
 	// 被弾演出。移動・当たり判定用のworldTransform_には揺れを加えない。
@@ -272,8 +306,6 @@ private:
 
 	bool defeatVisible_ = false;
 
-
-	void ChooseAction();
     bool overdrive_ = false, diveNext_ = false;
     Vector3 target_{}, start_{};
     bool secondForm_ = false;
@@ -321,6 +353,16 @@ private:
 
 	// 現在の一撃で、ダメージ・回避の判定を済ませたか
 	bool comboContactResolved_ = false;
+
+	//今のボスの状態
+	std::unique_ptr<IBossState> state_;
+	//次のボスの状態
+	std::unique_ptr<IBossState> nextState_;
+
+	// 未移行の行動へ切り替える予約
+	bool useLegacyActionRequested_ = false;
+
+	void ApplyRequestedState();
 
 };
 
