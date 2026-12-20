@@ -1,10 +1,17 @@
+﻿#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include "TitleScene.h"
+#include "TitleSceneStates.h"
 #include <cmath>
 #include <algorithm>
 #include <numbers>
 
+// 描画リソースより先に状態を破棄し、シーン全体を終了する。
 TitleScene::~TitleScene()
 {
+    nextState_.reset();
+    state_.reset();
 	delete modelTitle_;
 	delete sprite_;
 	delete backgroundSprite_;
@@ -74,92 +81,43 @@ void TitleScene::Initialize(bool useTransition)
 	fade_ = new Fade();
 	fade_->Initialize();
 	
-	if (useTransition) 
-	{
-		// 他のシーンから戻ってきたときは開く演出を使う
-		phase_ = Phase::kFadeIn;
-		fade_->Start(Fade::Status::FadeIn, 0.35f);
-	} 
-	else 
-	{
-		// 起動直後はタイトルをそのまま表示する
-		phase_ = Phase::kMain;
-		fade_->Stop();
-	}
+    nextState_.reset();
+    state_.reset();
+
+    if (useTransition)
+    {
+        // 他シーンからの復帰時などは、フェードインを通す。
+        RequestState(std::make_unique<TitleFadeInState>());
+    }
+    else
+    {
+        // falseは従来どおりフェードを省略。モデルの登場移動は継続する。
+        fade_->Stop();
+        RequestState(std::make_unique<TitleMainState>());
+    }
+
+    ApplyRequestedState();
 }
 
+// 現在の状態を1回更新し、その後で全状態共通のタイトルモデル演出を進める。
 void TitleScene::Update()
 {
-	// 固定60fps
-	const float deltaTime = 1.0f / 60.0f;
+    ApplyRequestedState();
 
-	switch (phase_)
-	{
-	case Phase::kFadeIn:
-		fade_->Update();
+    if (state_)
+    {
+        state_->Update(*this);
+    }
 
-		if (fade_->IsFinished())
-		{
-			phase_ = Phase::kMain;
-		}
-		break;
+    // 状態Updateが戻ってから切り替え、実行中の状態を途中で削除しない。
+    ApplyRequestedState();
+    UpdateTitleMotion();
+}
 
-	case Phase::kMain:
-		// SPACEを押した瞬間、リアクションを開始
-		if (Input::GetInstance()->TriggerKey(DIK_SPACE))
-		{
-			// SEを1回再生する
-			KamataEngine::Audio::GetInstance()->PlayWave(
-				startSEHandle_,
-				false
-			);
-
-			startElapsed_ = 0.0f;
-			phase_ = Phase::kStartReaction;
-		}
-		break;
-
-	case Phase::kStartReaction:
-	{
-		startElapsed_ += deltaTime;
-
-		float t = std::clamp(
-			startElapsed_ / startDuration_,
-			0.0f,
-			1.0f
-		);
-
-		// 1.0倍 → 1.15倍 → 1.0倍
-		float scale =
-			1.0f + 0.15f * std::sin(t * std::numbers::pi_v<float>);
-
-		sprite_->SetSize({
-			pushSpaceBaseSize_.x * scale,
-			pushSpaceBaseSize_.y * scale
-			});
-
-		// リアクション終了後にフェードアウト
-		if (t >= 1.0f)
-		{
-			sprite_->SetSize(pushSpaceBaseSize_);
-
-			phase_ = Phase::kFadeOut;
-			// ボタンのリアクション後にシャッターを閉じる
-			fade_->Start(Fade::Status::FadeOut, 0.25f);
-		}
-		break;
-	}
-
-	case Phase::kFadeOut:
-		fade_->Update();
-
-		if (fade_->IsFinished())
-		{
-			finished_ = true;
-		}
-		break;
-	}
-
+// 登場移動と上下運動は、入力待ちや暗転中も元コードと同じタイミングで更新する。
+void TitleScene::UpdateTitleMotion()
+{
+    constexpr float deltaTime = 1.0f / 60.0f;
 	// ① 時間を進める
 	// 今回は固定60fpsを前提とする
 	titleElapsed_ += deltaTime;
@@ -190,6 +148,7 @@ void TitleScene::Update()
 
 }
 
+// 背景→3Dタイトル→PUSH SPACE→フェードの順で描画する。
 void TitleScene::Draw()
 {
 
@@ -220,4 +179,91 @@ void TitleScene::Draw()
 	Sprite::PostDraw();
 
 	fade_->Draw();
+}
+
+// 次の状態を予約する。現在の状態はその場で破棄しない。
+void TitleScene::RequestState(std::unique_ptr<ITitleSceneState> nextState)
+{
+    nextState_ = std::move(nextState);
+}
+
+// 現在の状態に対応する識別値を同期する。
+void TitleScene::ActivatePhase(Phase phase)
+{
+    phase_ = phase;
+}
+
+// タイトル画面を開くフェードを開始する。
+void TitleScene::StartFadeIn()
+{
+    fade_->Start(Fade::Status::FadeIn, 0.35f);
+}
+
+// 押下演出後、ゲームへ進むために画面を閉じる。
+void TitleScene::StartFadeOut()
+{
+    sprite_->SetSize(pushSpaceBaseSize_);
+    fade_->Start(Fade::Status::FadeOut, 0.25f);
+}
+
+// 現在のフェードを1フレーム分進める。
+void TitleScene::UpdateFade()
+{
+    fade_->Update();
+}
+
+// フェードが終了したか確認する。
+bool TitleScene::IsFadeFinished()
+{
+    return fade_->IsFinished();
+}
+
+// SPACEを新しく押したか確認する。
+bool TitleScene::IsStartPressed()
+{
+    return Input::GetInstance()->TriggerKey(DIK_SPACE);
+}
+
+// 押下演出の開始時に時間を戻し、スタートSEを一度再生する。
+void TitleScene::BeginStartReaction()
+{
+    startElapsed_ = 0.0f;
+    Audio::GetInstance()->PlayWave(startSEHandle_, false);
+}
+
+// PUSH SPACEの拡縮を更新し、0～1の進行率を返す。
+float TitleScene::AdvanceStartReaction()
+{
+    startElapsed_ += 1.0f / 60.0f;
+    const float t = (std::clamp)(startElapsed_ / startDuration_, 0.0f, 1.0f);
+    const float scale = 1.0f + 0.15f * std::sin(t * std::numbers::pi_v<float>);
+    sprite_->SetSize(
+        {
+            pushSpaceBaseSize_.x * scale,
+            pushSpaceBaseSize_.y * scale
+        });
+    return t;
+}
+
+// シーン管理側がゲームへ切り替えられるよう、完了を通知する。
+void TitleScene::MarkFinished()
+{
+    finished_ = true;
+}
+
+// 状態更新の外側で、旧状態のExit→新状態のEnterの順に遷移する。
+void TitleScene::ApplyRequestedState()
+{
+    if (!nextState_)
+    {
+        return;
+    }
+
+    if (state_)
+    {
+        state_->Exit(*this);
+    }
+
+    state_ = std::move(nextState_);
+    state_->Enter(*this);
 }

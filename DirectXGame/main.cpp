@@ -1,148 +1,33 @@
-﻿#include "GameScene.h"
 #include "KamataEngine.h"
-#include "TitleScene.h"
-#include "GameClear.h"
-#include "GameOver.h"
-#include "IScene.h"
-#include <memory>
+#include "SceneManager.h"
 #include <Windows.h>
 
-using namespace KamataEngine;
-
-// エンジンの初期化後に、最初のシーンを作る
-std::unique_ptr<IScene> currentScene;
-
-enum class Scene 
+// Windowsアプリの開始地点。シーン固有の分岐は各状態クラスへ委譲する。
+int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int)
 {
-	kUnknown = 0,
-	kTitle,
-	kGame,
-	kClear,
-	kOver,
-};
+    KamataEngine::Initialize();
+    KamataEngine::DirectXCommon* dxCommon = KamataEngine::DirectXCommon::GetInstance();
 
-// 現在シーン（型）
-Scene scene = Scene::kUnknown;
-
-void ChangeScene()
-{
-    switch (scene)
+    // このスコープを抜けるとシーンを破棄する。エンジン終了より先に解放する。
     {
-    case Scene::kTitle:
-    {
-        auto* title = static_cast<TitleScene*>(currentScene.get());
+        SceneManager sceneManager;
+        sceneManager.Initialize();
 
-        if (title->IsFinished())
+        // エンジンの終了要求が来るまでゲームを更新する。
+        while (true)
         {
-            currentScene.reset(); // 古いシーンを破棄
+            if (KamataEngine::Update())
+            {
+                break;
+            }
 
-            currentScene = std::make_unique<GameScene>();
-            currentScene->Initialize();
-
-            scene = Scene::kGame;
+            sceneManager.Update();
+            dxCommon->PreDraw();
+            sceneManager.Draw();
+            dxCommon->PostDraw();
         }
-        break;
     }
 
-    case Scene::kGame:
-    {
-        auto* game = static_cast<GameScene*>(currentScene.get());
-
-        if (game->IsReturnToTitleRequested())
-        {
-            currentScene.reset();
-
-            currentScene = std::make_unique<TitleScene>();
-            currentScene->Initialize();
-
-            scene = Scene::kTitle;
-        } else if (game->IsFinished())
-        {
-            currentScene.reset();
-
-            currentScene = std::make_unique<GameClear>();
-            currentScene->Initialize();
-
-            scene = Scene::kClear;
-        }
-        break;
-    }
-
-    case Scene::kClear:
-    {
-        auto* clear = static_cast<GameClear*>(currentScene.get());
-
-        if (clear->IsFinished())
-        {
-            currentScene.reset();
-
-            currentScene = std::make_unique<TitleScene>();
-            currentScene->Initialize();
-
-            scene = Scene::kTitle;
-        }
-        break;
-    }
-
-    default:
-        break;
-    }
-}
-
-void UpdataScene() 
-{
-	currentScene->Update();
-}
-
-void DrawScene() 
-{
-	currentScene->Draw();
-}
-
-// Windowsアプリでのエントリーポイント(main関数)
-int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) 
-{
-
-	KamataEngine::Initialize();
-
-	DirectXCommon* dxCommon = DirectXCommon::GetInstance();
-
-
-	scene = Scene::kTitle;
-	currentScene = std::make_unique<TitleScene>();
-	currentScene->Initialize();
-
-
-	// メインループ
-	while (true) 
-	{
-
-		// エンジンの更新
-		if (KamataEngine::Update()) 
-		{
-			break;
-		}
-
-		// シーン切り替え
-		ChangeScene();
-
-		// 現在シーン更新
-		UpdataScene();
-
-		// 描画更新
-		dxCommon->PreDraw();
-
-		// ゲームシーンの描画
-		DrawScene();
-
-		// 描画終了
-		dxCommon->PostDraw();
-	}
-
-    // エンジンが終了する前にシーンを破棄する
-    currentScene.reset();
-
-	KamataEngine::Finalize();
-
-	return 0;
+    KamataEngine::Finalize();
+    return 0;
 }

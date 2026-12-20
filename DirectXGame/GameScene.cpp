@@ -2,6 +2,7 @@
 #define NOMINMAX
 #endif
 #include "GameScene.h"
+#include "GameSceneStates.h"
 #include "ICharacter.h"
 #include <cmath>
 #include <algorithm>
@@ -10,6 +11,8 @@ using namespace KamataEngine;
 
 GameScene::~GameScene() 
 {
+    nextState_.reset();
+    state_.reset();
 	// ゲームシーンを抜けたら戦闘BGMを停止
 	if (voiceHandle != 0)
 	{
@@ -64,6 +67,7 @@ GameScene::~GameScene()
 	delete modelVictory_;
 }
 
+// モデル・UI・音声・演出を準備してからフェードイン状態を開始する。
 void GameScene::Initialize() 
 {
 	// ゲームシーン中だけ戦闘BGMをループ再生
@@ -140,7 +144,10 @@ void GameScene::Initialize()
 	boss_->Initialize(modelBoss_, modelBossBullet_, &camera_, mapChipField_, player_, bossPosition);
 	player_->SetBoss(boss_);
     shardModel_=Model::CreateFromOBJ("pulseShard");
-    for(auto* fx:{&dodgeFx_,&impactFx_,&phaseFx_}) fx->Prepare(shardModel_,&camera_);
+    for (auto* fx : {&dodgeFx_, &impactFx_, &phaseFx_})
+    {
+        fx->Prepare(shardModel_, &camera_);
+    }
     player_->SetCombatParticles(&dodgeFx_,&impactFx_);
     boss_->SetPhaseParticles(&phaseFx_);
 
@@ -153,26 +160,29 @@ void GameScene::Initialize()
 	deathParticle_model_ = Model::CreateFromOBJ("deathParticle");
 	deathParticles_ = nullptr; // 死亡したときだけ生成
 
-	//ゲームプレイフェーズから開始
-	phase_ = Phase::kFadeIn;
+	// 初期状態は、全リソースの準備が終わってから生成する。
 
 	//---------------fade------------------//
 	fade_ = new Fade();
 	fade_->Initialize();
-	fade_->Start(Fade::Status::FadeIn, 0.35f);
+
 
 	finished_ = false;
 
 	returnToTitleRequested_ = false;
 	gameOverSpaceReady_ = false;
-	introPhase_ = IntroPhase::kPlayerEntry;
 	introTargetX_ = playerPosition.x + kEntryWalkDistance;
 	introEntryTime_ = 0.0f;
 	introStuckTime_ = 0.0f;
 	CController_->FollowEntrance();
 
+    state_.reset();
+    nextState_.reset();
+    RequestState(std::make_unique<GameFadeInState>());
+    ApplyRequestedState();
 }
 
+// 勝利文字のモデル・カメラ・変換データを初期化する。
 void GameScene::InitializeVictory()
 {
 	// VICTORYモデルを用意したら、ここを変更する
@@ -196,6 +206,7 @@ void GameScene::InitializeVictory()
 	clearSpaceReady_ = false;
 }
 
+// CSVのブロック情報からステージ描画用の変換データを生成する。
 void GameScene::GenerateBlocks() 
 {
 	// 要素数
@@ -226,47 +237,23 @@ void GameScene::GenerateBlocks()
 	}
 }
 
+// 共通エフェクト→現在の状態→共通カメラ・行列の順に1回ずつ更新する。
 void GameScene::Update() 
 {
-    for(auto* fx:{&dodgeFx_,&impactFx_,&phaseFx_}) fx->Update();
+    for (auto* fx : {&dodgeFx_, &impactFx_, &phaseFx_})
+    {
+        fx->Update();
+    }
 
-	switch (phase_) 
-	{
-	case Phase::kIntro:
-		UpdateIntro();
-		break;
-	case Phase::kPlay:
-		UpdatePlay();
-		UpdateHpBars();
-		break;
-	case Phase::kBossDefeat:
-	case Phase::kVictory:
-	case Phase::kClearFadeOut:
-		UpdateClear();
-		break;
-	case Phase::kDeath:
-		UpdateDeath();
-		break;
-	case Phase::kGameOver:
-		UpdateGameOver();
-		break;
-	case Phase::kFadeIn:
-		fade_->Update();
-		if (fade_->IsFinished()) 
-		{
-			phase_ = Phase::kIntro;
-		}
-		break;
-	case Phase::kFadeOut:
-		fade_->Update();
+    ApplyRequestedState();
 
-		if (fade_->IsFinished()) 
-		{
-			// シャッターが完全に閉じた
-			finished_ = true;
-		}
-		break;
-	}
+    if (state_)
+    {
+        state_->Update(*this);
+    }
+
+    // Updateから戻ってから新しい状態のEnterを呼ぶ。
+    ApplyRequestedState();
 
 	// 天球更新
 	skydome_->Update();
@@ -286,7 +273,9 @@ void GameScene::Update()
 		for (WorldTransform*& worldTransformBlock : worldTransformBlockLine) 
 		{
 			if (!worldTransformBlock)
-				continue;
+            {
+                continue;
+            }
 			// アフィン変換行列の生成
 			worldTransformBlock->matWorld_ = MakeAffineMatrix(worldTransformBlock->scale_, worldTransformBlock->rotation_, worldTransformBlock->translation_);
 
@@ -296,6 +285,7 @@ void GameScene::Update()
 	}
 }
 
+// 3D・攻撃演出・UI・文字・フェードを既存の描画順で表示する。
 void GameScene::Draw() 
 {
 
@@ -312,7 +302,10 @@ void GameScene::Draw()
 	}
 	boss_->DrawIntroShockwaves();
     Model::PreDraw(Model::CullingMode::kBack,Model::BlendMode::kNormal,Model::DepthTestMode::kReadOnly);
-    for(auto* fx:{&dodgeFx_,&impactFx_,&phaseFx_}) fx->Draw();
+    for (auto* fx : {&dodgeFx_, &impactFx_, &phaseFx_})
+    {
+        fx->Draw();
+    }
     Model::PostDraw();
 
 	Sprite::PreDraw(DirectXCommon::GetInstance()->GetCommandList());
@@ -354,6 +347,7 @@ void GameScene::Draw()
 	fade_->Draw();
 }
 
+// ステージ・表示対象のキャラクター・死亡粒子を描画する。
 void GameScene::DrawPlay3D()
 {
 
@@ -366,7 +360,9 @@ void GameScene::DrawPlay3D()
 		for (WorldTransform*& worldTransformBlock : worldTransformBlockLine)
 		{
 			if (!worldTransformBlock)
-				continue;
+            {
+                continue;
+            }
 			blockModel_->Draw(*worldTransformBlock, camera_);
 		}
 	}
@@ -390,6 +386,7 @@ void GameScene::DrawPlay3D()
 	}
 }
 
+// 開始・クリア演出中を除いてHPバーを描画する。
 void GameScene::DrawUI()
 {
 	//クリア演出中はHPバーを隠すため、先頭に追加
@@ -410,6 +407,7 @@ void GameScene::DrawUI()
 }
 
 //自キャラとボスの当たり判定
+// 既存のプレイヤー・ボス攻撃の判定と衝突応答を行う。
 void GameScene::CheckAllCollisions()
 {
 	if (!boss_ || !player_ || boss_->IsDead() || player_->IsDead())
@@ -444,42 +442,9 @@ void GameScene::CheckAllCollisions()
 	}
 }
 
-void GameScene::ChangePhase() 
-{
 
-	switch (phase_) 
-	{
-	case Phase::kPlay:
 
-		// 同時に死亡した場合はプレイヤー死亡を優先
-		if (player_->IsDead()) 
-		{
-			// 死亡パーティクルを開始
-			/*phase_ = Phase::kDeath;*/
-
-			const Vector3& position =
-				player_->GetWorldPosition();
-
-			delete deathParticles_;
-			deathParticles_ = new DeathParticles();
-			deathParticles_->Initialize(
-				deathParticle_model_,
-				&camera_,
-				position
-			);
-			BeginGameOver();
-		} 
-		else if (boss_->IsDead()) 
-		{
-			BeginBossDefeat();
-		}
-
-		break;
-	default:
-		break;
-	}
-}
-
+// プレイヤーの登場移動を止め、ボスへ演出用カメラを移動させる。
 void GameScene::StartBossCamera()
 {
 	player_->StopEntrance();
@@ -487,10 +452,10 @@ void GameScene::StartBossCamera()
 	destination.y += 0.4f;
 	destination.z -= 20.0f;
 	CController_->BeginIntroMove(destination, 1.2f);
-	introPhase_ = IntroPhase::kCameraToBoss;
 }
 
 /////////////////////////プレイヤー、ボスのHPバー生成/////////////////////////
+// HPバーのスプライトと初期サイズを作成する。
 void GameScene::InitializaHpBars()
 {
 	//----------------ボスHPバー----------------//
@@ -550,6 +515,7 @@ void GameScene::InitializaHpBars()
 		});
 }
 
+// ゲームオーバー用暗幕と文字モデルを初期化する。
 void GameScene::InitializeGameOverUI()
 {
 	gameOverAlpha_ = 0.0f;
@@ -577,142 +543,16 @@ void GameScene::InitializeGameOverUI()
 	worldTransformGameOver_.TransferMatrix();
 }
 
-void GameScene::UpdateIntro()
-{
-	constexpr float dt = 1.0f / 60.0f;
-	switch (introPhase_)
-	{
-	case IntroPhase::kPlayerEntry:
-	{
-		const float previousX = player_->GetWorldTransform().translation_.x;
-		const bool arrived = player_->UpdateEntrance(introTargetX_);
-		CController_->FollowEntrance();
-		introEntryTime_ += dt;
-		if (std::abs(player_->GetWorldTransform().translation_.x - previousX) < 0.001f)
-		{ 
-			introStuckTime_ += dt; 
-		}
-		else 
-		{ 
-			introStuckTime_ = 0.0f; 
-		}
-		// CSV未確認のため、障害物で止まっても開始不能にならない保険。
-		// 通常は指定Xへ到達して次へ進む。停止位置はマップに合わせて調整する。
-		if (arrived || introStuckTime_ >= 0.7f || introEntryTime_ >= 4.0f)
-		{ 
-			StartBossCamera(); 
-		}
-		break;
-	}
-	case IntroPhase::kCameraToBoss:
-		if (CController_->UpdateIntroMove())
-		{
-			boss_->BeginIntroPose();
-			introPhase_ = IntroPhase::kBossPose;
-		}
-		break;
-	case IntroPhase::kBossPose:
-		if (boss_->UpdateIntroPose())
-		{
-			CController_->BeginIntroMove(CController_->GetFollowPosition(), 1.0f);
-			introPhase_ = IntroPhase::kCameraReturn;
-		}
-		break;
-	case IntroPhase::kCameraReturn:
-		if (CController_->UpdateIntroMove())
-		{
-			// この更新では戦闘を進めず、次の更新から両者を同時に解放。
-			player_->StopEntrance();
-			phase_ = Phase::kPlay;
-			voiceHandle = Audio::GetInstance()->PlayWave(BGMHandle, true, 0.15f);
-		}
-		break;
-	}
-}
+
 
 ///////////////////プレイヤー更新、ボス更新、当たり判定、勝敗確認//////////////
-void GameScene::UpdatePlay()
-{
 
-	const Phase phaseAtStart = phase_;
-
-	// 通常プレイ中だけキャラクターと当たり判定を更新する
-	if (phaseAtStart == Phase::kPlay && phase_ == Phase::kPlay)
-	{
-		// 基底クラスのポインタで両者を扱う
-		ICharacter* characters[] = 
-		{
-			player_,
-			boss_,
-		};
-
-		for (ICharacter* character : characters)
-		{
-			character->Update();
-		}
-
-		CheckAllCollisions();
-		ChangePhase();
-	}
-}
 ////////////////////死亡パーティクルの更新と終了確認///////////////////
-void GameScene::UpdateDeath()
-{
-	if (deathParticles_)
-	{
-		deathParticles_->Update();
 
-		if (deathParticles_->IsFinished())
-		{
-			phase_ = Phase::kGameOver;
 
-			fade_->Start(Fade::Status::FadeOut, 0.25f);
-		}
-	}
-}
 
-void GameScene::UpdateGameOver()
-{
-	// 背景のボスと弾は動かし続ける
-	boss_->Update();
-
-	// 死亡パーティクルも最後まで動かす
-	if (deathParticles_)
-	{
-		deathParticles_->Update();
-
-		if (deathParticles_->IsFinished())
-		{
-			delete deathParticles_;
-			deathParticles_ = nullptr;
-		}
-	}
-
-	// 約0.4秒で、透明度0.65まで暗くする
-	constexpr float dt = 1.0f / 60.0f;
-	constexpr float targetAlpha = 0.65f;
-	constexpr float fadeDuration = 0.4f;
-
-	gameOverAlpha_ += (targetAlpha / fadeDuration) * dt;
-
-	if (gameOverAlpha_ > targetAlpha)
-	{
-		gameOverAlpha_ = targetAlpha;
-	}
-
-	// 計算した透明度を見た目へ反映する
-	gameOverOverlay_->SetColor({ 0.0f, 0.0f, 0.0f, gameOverAlpha_ });
-	// 暗幕が表示された後、新しくSPACEを押したらタイトルへ戻る
-	if (!Input::GetInstance()->PushKey(DIK_SPACE))
-	{
-		gameOverSpaceReady_ = true;
-	}
-	if (gameOverSpaceReady_ && gameOverAlpha_ >= targetAlpha && Input::GetInstance()->TriggerKey(DIK_SPACE))
-	{
-		returnToTitleRequested_ = true;
-	}
-}
 /////////////////////プレイヤーとボスのHPバー更新/////////////////////
+// 現在HPをバーの長さへ反映する。
 void GameScene::UpdateHpBars()
 {
 	//----------------ボスHPバー更新----------------//
@@ -735,9 +575,10 @@ void GameScene::UpdateHpBars()
 	playerHpBar_->SetSize({ 250.0f * playerHpRatio, 20.0f });
 }
 
+// 通常戦闘中だけ追従カメラまたはデバッグカメラを更新する。
 void GameScene::UpdateCamera()
 {
-	// 演出中はUpdateIntroがカメラを管理。追従で上書きしない。
+	// 開始演出中は各状態がカメラを管理するため、追従で上書きしない。
 	if (phase_ == Phase::kPlay)
 	{
 		if (isDebugCameraActive_)
@@ -754,9 +595,9 @@ void GameScene::UpdateCamera()
 	}
 }
 
+// 撃破演出の時間をリセットし、ボスの演出とSEを開始する。
 void GameScene::BeginBossDefeat()
 {
-	phase_ = Phase::kBossDefeat;
 	clearTimer_ = 0.0f;
 	clearSpaceReady_ = false;
 	returnToTitleRequested_ = false;
@@ -774,48 +615,267 @@ void GameScene::BeginBossDefeat()
 	bossDefeatVoiceHandle_ = Audio::GetInstance()->PlayWave(bossDefeatSeHandle_, false, 0.7f);
 }
 
-void GameScene::UpdateClear()
+
+
+// ゲームオーバーの暗幕と、SPACE押し直し判定を初期化する。
+void GameScene::BeginGameOver()
 {
-	constexpr float dt = 1.0f / 60.0f;
-	constexpr float burstTime = 0.7f;
-	constexpr float textTime = 1.5f;
+	returnToTitleRequested_ = false;
+	// ジャンプで押していたSPACEを一度離してから受け付ける
+	gameOverSpaceReady_ = !Input::GetInstance()->PushKey(DIK_SPACE);
+	gameOverAlpha_ = 0.0f;
 
-	clearTimer_ += dt;
+	gameOverOverlay_->SetColor({ 0.0f, 0.0f, 0.0f, gameOverAlpha_ });
 
-	// 通常のplayer_->Update()、boss_->Update()、
-	// 当たり判定は呼ばず、演出だけを進める
-	if (phase_ == Phase::kBossDefeat)
-	{
-		boss_->UpdateDefeat(clearTimer_);
+}
 
-		if (clearTimer_ >= burstTime)
-		{
-			// ボスが消えるタイミングで、一度だけ生成する。
-			deathParticles_ = new DeathParticles();
 
-			deathParticles_->Initialize(
-				deathParticle_model_,     // 粒として表示するモデル
-				&camera_,                 // 戦闘画面と同じカメラ
-				boss_->GetWorldPosition(),// ボスの位置から発生
-				true                      // ボス撃破用の設定を使う
-			);
 
-			phase_ = Phase::kVictory;
-		}
-	}
+// 次の状態を予約する。現在の状態はここでは破棄しない。
+void GameScene::RequestState(std::unique_ptr<IGameSceneState> nextState)
+{
+    nextState_ = std::move(nextState);
+}
 
-	if (deathParticles_)
-	{
-		deathParticles_->Update();
+// 現在の状態に対応する描画用Phaseを同期する。
+void GameScene::ActivatePhase(Phase phase)
+{
+    phase_ = phase;
+}
 
-		if (deathParticles_->IsFinished())
-		{
-			delete deathParticles_;
-			deathParticles_ = nullptr;
-		}
-	}
+// 起動時のフェードインを開始する。
+void GameScene::StartEntryFade()
+{
+    fade_->Start(Fade::Status::FadeIn, 0.35f);
+}
 
-	if (clearTimer_ >= textTime)
+// タイトルへ戻るための暗転を開始する。
+void GameScene::StartExitFade()
+{
+    fade_->Start(Fade::Status::FadeOut, 0.25f);
+}
+
+// 現在のフェードを1フレーム更新する。
+void GameScene::UpdateFade()
+{
+    fade_->Update();
+}
+
+// 現在のフェードが終了したか確認する。
+bool GameScene::IsFadeFinished()
+{
+    return fade_->IsFinished();
+}
+
+// プレイヤー登場の計測時間を初期化する。
+void GameScene::BeginPlayerEntry()
+{
+    introEntryTime_ = 0.0f;
+    introStuckTime_ = 0.0f;
+    CController_->FollowEntrance();
+}
+
+// 登場中の移動を更新し、目標地点へ到着したかを返す。
+bool GameScene::AdvancePlayerEntry()
+{
+    const float previousX = player_->GetWorldTransform().translation_.x;
+    const bool arrived = player_->UpdateEntrance(introTargetX_);
+    CController_->FollowEntrance();
+    introEntryTime_ += 1.0f / 60.0f;
+    if (std::abs(player_->GetWorldTransform().translation_.x - previousX) < 0.001f)
+    {
+        introStuckTime_ += 1.0f / 60.0f;
+    }
+    else
+    {
+        introStuckTime_ = 0.0f;
+    }
+    return arrived;
+}
+
+// 登場時の停止・時間超過を確認する。状態クラスが遷移に使用する。
+bool GameScene::IsPlayerEntryTimedOut()
+{
+    return introStuckTime_ >= 0.7f || introEntryTime_ >= 4.0f;
+}
+
+// 演出用カメラを進め、移動が終わったかを返す。
+bool GameScene::AdvanceIntroCamera()
+{
+    return CController_->UpdateIntroMove();
+}
+
+// ボスの威圧演出を開始する。
+void GameScene::BeginBossPose()
+{
+    boss_->BeginIntroPose();
+}
+
+// ボスの威圧演出を進め、終了したかを返す。
+bool GameScene::AdvanceBossPose()
+{
+    return boss_->UpdateIntroPose();
+}
+
+// カメラをプレイヤー追従位置へ戻し始める。
+void GameScene::BeginCameraReturn()
+{
+    CController_->BeginIntroMove(CController_->GetFollowPosition(), 1.0f);
+}
+
+// 登場移動を止め、戦闘BGMを開始する。戦闘更新は次フレームから。
+void GameScene::BeginBattle()
+{
+    player_->StopEntrance();
+    voiceHandle = Audio::GetInstance()->PlayWave(BGMHandle, true, 0.15f);
+}
+
+// プレイヤー→ボス→衝突の順に1回ずつ更新する。勝敗判断は状態側。
+void GameScene::UpdateBattle()
+{
+    ICharacter* characters[] = {player_, boss_};
+    for (ICharacter* character : characters)
+    {
+        character->Update();
+    }
+    CheckAllCollisions();
+}
+
+// プレイヤーが死亡したか確認する。
+bool GameScene::IsPlayerDefeated()
+{
+    return player_->IsDead();
+}
+
+// ボスが撃破されたか確認する。
+bool GameScene::IsBossDefeated()
+{
+    return boss_->IsDead();
+}
+
+// プレイヤーの死亡位置にパーティクルを一度生成する。
+void GameScene::SpawnPlayerDeathParticles()
+{
+    delete deathParticles_;
+    deathParticles_ = new DeathParticles();
+    deathParticles_->Initialize(deathParticle_model_, &camera_, player_->GetWorldPosition());
+}
+
+// 死亡・撃破パーティクルを更新し、終了後に解放する。
+void GameScene::AdvanceDeathParticles()
+{
+    if (deathParticles_)
+    {
+        deathParticles_->Update();
+        if (deathParticles_->IsFinished())
+        {
+            delete deathParticles_;
+            deathParticles_ = nullptr;
+        }
+    }
+}
+
+// 寿命中の死亡・撃破パーティクルがあるか確認する。
+bool GameScene::HasDeathParticles()
+{
+    return deathParticles_ != nullptr;
+}
+
+// ボス撃破の共通時間を進め、縮小・点滅を更新する。
+void GameScene::AdvanceBossDefeat()
+{
+    clearTimer_ += 1.0f / 60.0f;
+    boss_->UpdateDefeat(clearTimer_);
+}
+
+// 撃破開始からの共通経過秒数を取得する。
+float GameScene::GetClearElapsed()
+{
+    return clearTimer_;
+}
+
+// ボスが消える瞬間に撃破パーティクルを生成する。
+void GameScene::SpawnBossDeathParticles()
+{
+    delete deathParticles_;
+    deathParticles_ = new DeathParticles();
+    deathParticles_->Initialize(deathParticle_model_, &camera_, boss_->GetWorldPosition(), true);
+}
+
+// 共通時間・パーティクル・勝利文字・SEを更新する。遷移判断は含まない。
+void GameScene::AdvanceVictoryEffects()
+{
+    clearTimer_ += 1.0f / 60.0f;
+    AdvanceDeathParticles();
+    UpdateVictoryText();
+}
+
+// SPACEを一度離した後の、新しい押下を確認する。
+bool GameScene::CanAcceptVictoryInput()
+{
+    if (!Input::GetInstance()->PushKey(DIK_SPACE))
+    {
+        clearSpaceReady_ = true;
+    }
+    return clearSpaceReady_ && Input::GetInstance()->TriggerKey(DIK_SPACE);
+}
+
+// ゲームオーバー中もボス・弾・死亡粒子を動かし、暗幕を濃くする。
+void GameScene::AdvanceGameOverBackground()
+{
+    boss_->Update();
+    AdvanceDeathParticles();
+    gameOverAlpha_ += (0.65f / 0.4f) * (1.0f / 60.0f);
+    if (gameOverAlpha_ > 0.65f)
+    {
+        gameOverAlpha_ = 0.65f;
+    }
+    gameOverOverlay_->SetColor({0.0f, 0.0f, 0.0f, gameOverAlpha_});
+}
+
+// 暗幕表示後、SPACEを離して押し直したか確認する。
+bool GameScene::CanReturnFromGameOver()
+{
+    if (!Input::GetInstance()->PushKey(DIK_SPACE))
+    {
+        gameOverSpaceReady_ = true;
+    }
+    return gameOverSpaceReady_ && gameOverAlpha_ >= 0.65f && Input::GetInstance()->TriggerKey(DIK_SPACE);
+}
+
+// シーン管理側へタイトルに戻る要求を通知する。
+void GameScene::RequestReturnToTitle()
+{
+    returnToTitleRequested_ = true;
+}
+
+// 汎用終了フェード完了をシーン管理側へ通知する。
+void GameScene::MarkSceneFinished()
+{
+    finished_ = true;
+}
+
+// 状態更新の前後で予約を適用する。Enter中に次の予約をしても、この場では連続実行しない。
+void GameScene::ApplyRequestedState()
+{
+    if (!nextState_)
+    {
+        return;
+    }
+
+    if (state_)
+    {
+        state_->Exit(*this);
+    }
+
+    state_ = std::move(nextState_);
+    state_->Enter(*this);
+}
+
+// 勝利文字の表示開始時にSEを一度鳴らし、既存のバウンド演出を更新する。
+void GameScene::UpdateVictoryText()
+{
+	if (clearTimer_ >= 1.5f)
 	{
 		// このifには、文字の表示開始後も毎フレーム入る。
 	    // そのため、まだ鳴らしていない場合だけ再生する。
@@ -828,7 +888,7 @@ void GameScene::UpdateClear()
 		}
 
 
-		float t = (clearTimer_ - textTime) / 0.35f;
+		float t = (clearTimer_ - 1.5f) / 0.35f;
 		t = (std::clamp)(t, 0.0f, 1.0f);
 
 		// 大きく登場して、少し行き過ぎてから収まる
@@ -853,45 +913,4 @@ void GameScene::UpdateClear()
 		worldTransformVictory_.TransferMatrix();
 	}
 
-	if (phase_ == Phase::kClearFadeOut)
-	{
-		fade_->Update();
-
-		if (fade_->IsFinished())
-		{
-			returnToTitleRequested_ = true;
-		}
-
-		return;
-	}
-
-	// 演出終了後、一度SPACEを離してから押す
-	if (phase_ == Phase::kVictory && clearTimer_ >= 3.0f)
-	{
-		if (!Input::GetInstance()->PushKey(DIK_SPACE))
-		{
-			clearSpaceReady_ = true;
-		}
-
-		if (clearSpaceReady_ &&
-			Input::GetInstance()->TriggerKey(DIK_SPACE))
-		{
-			phase_ = Phase::kClearFadeOut;
-			fade_->Start(Fade::Status::FadeOut, 0.25f);
-		}
-	}
 }
-
-void GameScene::BeginGameOver()
-{
-	returnToTitleRequested_ = false;
-	// ジャンプで押していたSPACEを一度離してから受け付ける
-	gameOverSpaceReady_ = !Input::GetInstance()->PushKey(DIK_SPACE);
-	phase_ = Phase::kGameOver;
-	gameOverAlpha_ = 0.0f;
-
-	gameOverOverlay_->SetColor({ 0.0f, 0.0f, 0.0f, gameOverAlpha_ });
-
-}
-
-
