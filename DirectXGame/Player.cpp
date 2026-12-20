@@ -25,10 +25,28 @@ void Player::Initialize(Model* model, Camera* camera, const Vector3& position)
 	camera_ = camera;
 
 	worldTransform_.Initialize();
+	skillBlade_.Initialize(); 
+	landingWaveLeft_.Initialize();
+	skillColor_.Initialize(); 
+	skill_ = Skill::None; 
+	skillBuffer_ = 0; 
+	airCutUsed_ = false;
+    for(auto& part:bodyParts_) part.Initialize();
+    for(auto& color:armor_) color.Initialize();
+    armor_[0].SetColor({.10f,.32f,.46f,1.f});
+    armor_[1].SetColor({.25f,.92f,1.f,1.f});
+    armor_[2].SetColor({.14f,.53f,.66f,1.f});
+    lastPoseX_=position.x; stridePhase_=0.f;
     blinkInvincibleTimer_ = justDodgeTimer_ = dodgeFlashTimer_ = impactTimer_ = feedbackTime_ = 0.0f;
     justDodgeSucceeded_ = hasEmpoweredAttack_ = currentAttackEmpowered_ = false;
-    for (auto& transform : feedbackTransforms_) { transform.Initialize(); }
-    for (auto& color : feedbackColors_) { color.Initialize(); }
+    for (auto& transform : feedbackTransforms_) 
+	{ 
+		transform.Initialize(); 
+	}
+    for (auto& color : feedbackColors_) 
+	{ 
+		color.Initialize(); 
+	}
 
 	worldTransform_.translation_ = position;
 	worldTransform_.rotation_.y = std::numbers::pi_v<float> / 2.0f;
@@ -46,7 +64,10 @@ void Player::Initialize(Model* model, Camera* camera, const Vector3& position)
 	trailTimer_ = 0.0f;
 	attackHit_ = false;
 	attackDirection_ = 1.0f;
-	for (auto& trail : blinkTrails_) { trail.Initialize(); }
+	for (auto& trail : blinkTrails_) 
+	{ 
+		trail.Initialize(); 
+	}
 	swordTransform_.Initialize();
 	beamOuter_.Initialize();
 	beamCore_.Initialize();
@@ -67,6 +88,7 @@ void Player::Initialize(Model* model, Camera* camera, const Vector3& position)
 	beamMaxLength_ = 0.0f;
 	slashFlash_.Initialize();
 	UpdateTransform(worldTransform_);
+    UpdateHumanoidPose();
 
 	// 攻撃エフェクトには追加素材が不要な球モデルを使用
 	delete modelAttack;
@@ -598,7 +620,8 @@ void Player::Update()
 
 	// 移動入力(02_07 スライド10枚目)
 	stagger_=(std::max)(0.f,stagger_-dt);
-    if (stagger_<=0.f && Input::GetInstance()->TriggerKey(DIK_J) &&
+    UpdateSkill(dt);
+    if (skill_==Skill::None && stagger_<=0.f && Input::GetInstance()->TriggerKey(DIK_J) &&
 	    blinkCooldownTimer_ <= 0.0f && attackEffectTimer_ <= 0.0f && !isDashing_)
 	{
 		// 同時に方向キーを押した場合はその方向を優先。
@@ -612,7 +635,13 @@ void Player::Update()
 		}
 		StartBlinkAttack();
 	}
-	if (stagger_<=0.f && blinkRecoveryTimer_ <= 0.0f)
+	if(skill_!=Skill::None){
+        // 既存の地形判定に渡す速度だけを変更する。
+        if(skill_==Skill::Rise){velocity_.y-=.025f;velocity_.x=skillDir_*.045f;}
+        if(skill_==Skill::AirCut){velocity_.y=-.015f;velocity_.x=skillDir_*.105f;}
+        if(skill_==Skill::Dive){velocity_.y=-.45f;velocity_.x=skillDir_*.04f;}
+        if(skill_==Skill::Landing){velocity_.x=0;velocity_.y=onGround_?0.f:-.15f;}
+    }else if (stagger_<=0.f && blinkRecoveryTimer_ <= 0.0f)
 	{
 		InputMove();
 	}
@@ -663,6 +692,18 @@ void Player::Update()
 
 	// 接地判定
 	UpdateOnGround(collisionMapInfo);
+    if(onGround_)
+	{
+		airCutUsed_ = false;
+		if (skill_ == Skill::Dive)
+		{
+			BeginSkill(Skill::Landing);
+		}
+	}
+	if (skill_ != Skill::None)
+	{
+		UpdateSkillBlade();
+	}
 
 	// ダッシュ時間を減らす
 	if (isDashing_)
@@ -708,6 +749,7 @@ void Player::Update()
 	}
 
 	UpdateTransform(worldTransform_);
+    UpdateHumanoidPose();
 	UpdateBlinkEffects();
 	UpdateCombatFeedback();
 }
@@ -733,7 +775,10 @@ void Player::Draw()
 		}
 	}
 
-	model_->Draw(worldTransform_, *camera_); 
+	if(kDrawHumanoid){
+        for(size_t i=0;i<bodyParts_.size();++i)
+            modelAttack->Draw(bodyParts_[i],*camera_,&armor_[i==1?1:(i%2==0?0:2)]);
+    }else model_->Draw(worldTransform_, *camera_); 
 }
 
 // 02_10 10枚目
@@ -762,7 +807,15 @@ AABB Player::GetAABB()
 
 AABB Player::GetAttackAABB()
 {
-	// 斬撃の近接判定。ビームにはダメージ判定を付けない。
+	if(skill_!=Skill::None){
+        const auto p=worldTransform_.translation_;
+        float x=p.x+(skill_==Skill::Landing?0.f:skillDir_*.62f);
+        float y=p.y+(skill_==Skill::Rise?.28f:0.f);
+        float w=skill_==Skill::Landing?1.9f:1.f;
+        float h=skill_==Skill::Rise?1.25f:.6f;
+        return {{x-w,y-h,p.z-.5f},{x+w,y+h,p.z+.5f}};
+    }
+    // 斬撃の近接判定。ビームにはダメージ判定を付けない。
 	return {
 		{slashPosition_.x - 0.75f, slashPosition_.y - 0.5f, slashPosition_.z - 0.5f},
 		{slashPosition_.x + 0.75f, slashPosition_.y + 0.5f, slashPosition_.z + 0.5f}
@@ -771,41 +824,69 @@ AABB Player::GetAttackAABB()
 
 bool Player::IsAttack()
 {
-	return !isDead_ && !attackHit_ &&
+	if(skill_!=Skill::None)return !isDead_ && !skillHit_ && skill_!=Skill::Dive;
+    return !isDead_ && !attackHit_ &&
 	       attackEffectTimer_ > 0.0f && slashElapsed_ >= kWindupTime && slashElapsed_ < kBeamStartTime;
 }
 
 bool Player::TryHitBoss(Boss* boss)
 {
-	if (!boss || boss->IsDead() || !IsAttack()) 
-	{ 
-		return false; 
+	if (!boss || boss->IsDead() || !IsAttack())
+	{
+		return false;
 	}
 	const AABB attack = GetAttackAABB();
 	const AABB target = boss->GetAABB();
 	const bool hit = attack.min.x <= target.max.x && attack.max.x >= target.min.x &&
-	                 attack.min.y <= target.max.y && attack.max.y >= target.min.y &&
-	                 attack.min.z <= target.max.z && attack.max.z >= target.min.z;
-	if (!hit) 
-	{ 
-		return false; 
+		attack.min.y <= target.max.y && attack.max.y >= target.min.y &&
+		attack.min.z <= target.max.z && attack.max.z >= target.min.z;
+	if (!hit)
+	{
+		return false;
+	}
+	if (skill_ != Skill::None)
+	{
+		skillHit_ = true; // 同じ一撃で何度もダメージや火花を発生させない
+		const bool isLanding = (skill_ == Skill::Landing);
+		const int hpBefore = boss->GetHp();
+
+		boss->OnDamage(isLanding ? 2 : 1, false);
+
+		if (isLanding && impactFx_ && boss->GetHp() < hpBefore)
+		{
+			// ボスの中心ではなく、プレイヤー側の輪郭から火花を出す。
+			const Vector3 p = worldTransform_.translation_;
+			const float centerX = (target.min.x + target.max.x) * 0.5f;
+			const bool playerIsLeft = (p.x < centerX);
+
+			const Vector3 contact =
+			{
+				playerIsLeft ? target.min.x : target.max.x,
+				(std::clamp)(p.y, target.min.y, target.max.y),
+				target.min.z
+			};
+
+			impactFx_->Emit(DeathParticles::Effect::Impact, contact, playerIsLeft ? -1.0f : 1.0f);
+		}
+
+		return true;
 	}
 	const float targetNear = attackDirection_ > 0.0f ? target.min.x : target.max.x;
 	const float needed = (std::max)(0.0f, (targetNear - gripPosition_.x) * attackDirection_);
 	if (GetBeamWallDistance(gripPosition_, attackDirection_, needed, 0.05f) + 0.001f < needed)
-	{ 
-		return false; 
+	{
+		return false;
 	}
 	attackHit_ = true;
 	const Vector3 hitPosition = boss->GetWorldPosition();
-    boss->OnDamage(currentAttackEmpowered_ ? 2 : 1, currentAttackEmpowered_);
-    if (currentAttackEmpowered_)
-    {
-        impactPosition_ = hitPosition;
-        if(impactFx_) impactFx_->Emit(DeathParticles::Effect::Impact,hitPosition,attackDirection_);
-        impactTimer_ = 0.22f;
-        UpdateCombatFeedback();
-    }
+	boss->OnDamage(currentAttackEmpowered_ ? 2 : 1, currentAttackEmpowered_);
+	if (currentAttackEmpowered_)
+	{
+		impactPosition_ = hitPosition;
+		if (impactFx_) impactFx_->Emit(DeathParticles::Effect::Impact, hitPosition, attackDirection_);
+		impactTimer_ = 0.22f;
+		UpdateCombatFeedback();
+	}
 	return true;
 }
 
@@ -833,7 +914,10 @@ void Player::OnBulletCollision()
 	}
     if (isDashing_)
     {
-        if (invincibleTimer_ <= 0.0f) { TryJustDodge(); }
+        if (invincibleTimer_ <= 0.0f) 
+		{ 
+			TryJustDodge(); 
+		}
         return;
     }
     if (invincibleTimer_ > 0.0f)
@@ -841,8 +925,13 @@ void Player::OnBulletCollision()
 		return;
 	}
 
-	hp_ -= 1;
-    if(hp_>0){ stagger_=.46f; recoil_=(boss_ && boss_->GetWorldPosition().x>worldTransform_.translation_.x)?-1.f:1.f; attackEffectTimer_=0.f; }
+	hp_ -= 1; skill_=Skill::None; skillBuffer_=0;
+    if(hp_>0)
+	{ 
+		stagger_ = .46f;
+		recoil_ = (boss_ && boss_->GetWorldPosition().x > worldTransform_.translation_.x) ? -1.f : 1.f;
+		attackEffectTimer_ = 0.f;
+	}
 	invincibleTimer_ = 1.0f;
 
 	if (hp_ <= 0)
@@ -1088,7 +1177,20 @@ void Player::UpdateSwordAndBeam()
 void Player::DrawAttackEffects()
 {
 	DrawCombatFeedback();
-	// 外側でModel::PostDraw()を済ませてから呼ぶ。ここで描画を開始・終了する。
+	if (!isDead_ && skill_ != Skill::None)
+	{
+		Model::PreDraw(Model::CullingMode::kBack, Model::BlendMode::kNormal, Model::DepthTestMode::kReadOnly);
+
+		modelAttack->Draw(skillBlade_, *camera_, &skillColor_);
+
+		if (skill_ == Skill::Landing)
+		{
+			modelAttack->Draw(landingWaveLeft_, *camera_, &skillColor_);
+		}
+
+		Model::PostDraw();
+	}
+    // 外側でModel::PostDraw()を済ませてから呼ぶ。ここで描画を開始・終了する。
 	if (isDead_ || (attackEffectTimer_ <= 0.0f && trailTimer_ <= 0.0f)) 
 	{ 
 		return; 
@@ -1155,6 +1257,7 @@ bool Player::UpdateEntrance(float targetX)
 	UpdateOnWall(info);
 	UpdateOnGround(info);
 	UpdateTransform(worldTransform_);
+    UpdateHumanoidPose();
 	return std::abs(targetX - worldTransform_.translation_.x) < 0.01f && onGround_;
 }
 
@@ -1163,6 +1266,7 @@ void Player::StopEntrance()
 	velocity_ = {};
 	turnTimer_ = 0.0f;
 	UpdateTransform(worldTransform_);
+    UpdateHumanoidPose();
 }
 
 
@@ -1264,4 +1368,189 @@ void Player::DrawCombatFeedback()
         }
     }
     Model::PostDraw();
+}
+
+// XY面の関節を親から順に求める。描画専用で、衝突用の姿勢には書き戻さない。
+void Player::UpdateHumanoidPose()
+{
+	const auto root = worldTransform_.translation_;
+	const float dx = root.x - lastPoseX_; lastPoseX_ = root.x;
+	const float face = lrDirection_ == LRDirection::kRight ? 1.f : -1.f;
+	const float speed = (std::min)(1.f, std::abs(dx) / .12f);
+	if (onGround_ && !isDashing_) stridePhase_ += (std::min)(.22f, std::abs(dx)) * 9.f;
+	const float walk = onGround_ ? std::sin(stridePhase_) * speed : 0.f;
+	// 開始直後に腰を落とし、後半は元の高さへ戻す。
+	float dodge = 0.f;
+	if (isDashing_) 
+	{
+		const float u = (std::clamp)(1.f - dashTimer_ / kDashDuration, 0.f, 1.f);
+		dodge = (std::min)(1.f, .45f + 5.f * u) * (std::min)(1.f, (1.f - u) * 3.f);
+	}
+	Vector3 hip = root; hip.y -= .075f + .105f * dodge;
+	// angle=0 は真下。親関節から見た角度と長さで子関節を配置する。
+	auto end = [](Vector3 p, float angle, float length) 
+		{
+			p.x += std::sin(angle) * length; 
+			p.y -= std::cos(angle) * length; 
+			return p;
+		};
+	auto segment = [&](int i, Vector3 a, Vector3 b, float thick) 
+		{
+		auto& t = bodyParts_[i]; 
+		float x = b.x - a.x, y = b.y - a.y;
+		t.translation_ = { (a.x + b.x) * .5f,(a.y + b.y) * .5f,(a.z + b.z) * .5f };
+		t.rotation_ = { 0,0,std::atan2(y,x) };
+		t.scale_ = { std::sqrt(x * x + y * y) * .54f,thick,thick };
+		UpdateTransform(t);
+		};
+	const float lean = face * (.12f * speed + .72f * dodge) + worldTransform_.rotation_.z;
+	Vector3 neck = hip; 
+	neck.x += .24f * std::sin(lean); 
+	neck.y += .24f * std::cos(lean);
+	segment(0, hip, neck, .092f);
+	auto& head = bodyParts_[1]; 
+	head.translation_ = neck; 
+	head.translation_.y += .085f;
+	head.scale_ = { .08f,.098f,.08f }; 
+	head.rotation_ = { 0,0,-lean }; 
+	UpdateTransform(head);
+	for (int side = 0; side < 2; ++side) 
+	{
+		float sign = side == 0 ? 1.f : -1.f;
+		Vector3 h = hip; 
+		h.z += sign * .055f;
+		float thigh = face * (sign * (.66f * walk + .90f * dodge) + (onGround_ ? 0.f : .42f));
+		Vector3 knee = end(h, thigh, .16f);
+		Vector3 foot = end(knee, thigh - face * (.16f + .65f * dodge + (onGround_ ? 0.f : .65f)), .17f);
+		segment(6 + 2 * side, h, knee, .052f); 
+		segment(7 + 2 * side, knee, foot, .044f);
+		Vector3 shoulder = neck; 
+		shoulder.y -= .04f; 
+		shoulder.z += sign * .09f;
+		float arm = -face * sign * (.72f * walk + .95f * dodge);
+		if (side == 1 && skill_ != Skill::None)
+			arm = face * (skill_ == Skill::Rise ? 2.45f : skill_ == Skill::AirCut ? 1.55f : .38f);
+		Vector3 elbow = end(shoulder, arm, .125f), hand = end(elbow, arm + face * .76f, .12f);
+		segment(2 + 2 * side, shoulder, elbow, .04f); segment(3 + 2 * side, elbow, hand, .035f);
+	}
+}
+
+// 技の開始時だけ命中記録を消す。強化ブリンクのチャージは消費しない。
+void Player::BeginSkill(Skill next)
+{
+	skill_ = next;
+	skillHit_ = false;
+	skillTime_ = 0;
+	skillBuffer_ = 0;
+	if (next == Skill::Rise)
+	{
+		onGround_ = false; jumpCount_ = 1; velocity_.y = .27f;
+	}
+	if (next == Skill::AirCut)
+	{
+		airCutUsed_ = true;
+		attackEffectTimer_ = 0;
+		blinkRecoveryTimer_ = 0;
+	}
+}
+// Kの先行入力を短時間保持し、各技の後半に次の技へつなぐ。
+void Player::UpdateSkill(float dt)
+{
+    if(isDashing_ || stagger_>0)
+	{
+		skillBuffer_ = 0; 
+		return;
+	}
+	skillTime_ += dt;
+	skillBuffer_ = (std::max)(0.f, skillBuffer_ - dt);
+	if (Input::GetInstance()->TriggerKey(DIK_K))
+	{
+		skillBuffer_ = .16f;
+	}
+	if (skillBuffer_ > 0)
+	{
+		if (skill_ == Skill::None && (attackEffectTimer_ <= 0 || slashElapsed_ >= kBeamStartTime))
+		{
+			skillDir_ = lrDirection_ == LRDirection::kRight ? 1.f : -1.f;
+			BeginSkill(onGround_ ? Skill::Rise : airCutUsed_ ? Skill::Dive : Skill::AirCut); 
+			return;
+		}
+		if (skill_ == Skill::Rise && skillTime_ >= .12f) 
+		{ 
+			BeginSkill(Skill::AirCut); 
+			return; 
+		}
+		if (skill_ == Skill::AirCut && skillTime_ >= .10f) 
+		{ 
+			BeginSkill(Skill::Dive); 
+			return; 
+		}
+	}
+	if ((skill_ == Skill::Rise && skillTime_ >= .24f) || (skill_ == Skill::AirCut && skillTime_ >= .22f) || (skill_ == Skill::Landing && skillTime_ >= .22f))
+	{
+		skill_ = Skill::None;
+	}
+}
+// 高低差のある攻撃が床・壁越しにボスへ届かないよう、間の地形を調べる。
+bool Player::SkillPathClear(Vector3 target) const
+{
+	const auto p = worldTransform_.translation_;
+	const float dx = target.x - p.x, dy = target.y - p.y;
+	const int steps = 1 + int(std::sqrt(dx * dx + dy * dy) / .1f);
+	for (int i = 1; i < steps; ++i)
+	{
+		float t = float(i) / steps;
+		auto cell = mapChipField_->GetMapChipIndexSetByPosition({ p.x + t * dx,p.y + t * dy,p.z });
+		if (mapChipField_->GetMapChipTypeByIndex(cell.xIndex, cell.yIndex) == MapChipType::kBlock)
+		{
+			return false;
+		}
+	}
+    return true;
+}
+// 人型の手元を起点に上昇・横斬り・落下の方向を描き分ける。
+void Player::UpdateSkillBlade()
+{
+	auto a = worldTransform_.translation_;
+	a.z -= .18f;
+	auto b = a;
+	if (skill_ == Skill::Rise)
+	{
+		float t = (std::min)(1.f, skillTime_ / .18f);
+		b.x += skillDir_ * (1.2f - .7f * t);
+		b.y += -.45f + 1.95f * t;
+	}
+	if (skill_ == Skill::AirCut)
+	{
+		b.x += skillDir_ * 1.65f;
+		b.y += .35f - 3.f * skillTime_;
+	}
+	if (skill_ == Skill::Dive)
+	{
+		b.x += skillDir_ * .38f;
+		b.y -= 1.f;
+	}
+	if (skill_ == Skill::Landing)
+	{
+		// 着地攻撃の0.22秒を、0～1の進行度に変換する。
+		const float t = (std::clamp)(skillTime_ / 0.22f, 0.0f, 1.0f);
+
+		// 最初は勢いよく広がり、外側に近づくと減速する。
+		const float spread = 1.0f - (1.0f - t) * (1.0f - t);
+		const float tip = 0.28f + 1.62f * spread;  // 波の先端。最大1.9
+		const float tail = (std::max)(0.0f, tip - 0.55f);
+
+		const Vector3 p = worldTransform_.translation_;
+		const float y = p.y - kHeight * 0.5f + 0.08f; // 黒い床に埋まらない高さ
+		const float z = p.z - 0.25f;
+
+		// 先端だけ少し上げて、地面を蹴って広がる形にする。
+		SetEffectSegment(skillBlade_, { p.x + tail, y, z }, { p.x + tip, y + 0.14f, z }, 0.09f, 0.055f);
+		SetEffectSegment(landingWaveLeft_, { p.x - tail, y, z }, { p.x - tip, y + 0.14f, z }, 0.09f, 0.055f);
+
+		skillColor_.SetColor({ 1.0f, 0.45f, 0.12f, 1.0f - t });
+		return; // 下にある通常の剣の計算で、右側の波を上書きしない
+	}
+	SetEffectSegment(skillBlade_, a, b, 0.075f, 0.055f);
+	skillColor_.SetColor(skill_ == Skill::Landing ? Vector4{ 1,0.45f,0.12f,1 } : Vector4{ 0.55f,0.28f,1,1 });
 }

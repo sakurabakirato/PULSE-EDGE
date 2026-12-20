@@ -7,8 +7,8 @@ class Player;
 
 class CameraController 
 {
-
 public:
+
 	// 矩形
 	struct Rect 
 	{
@@ -42,6 +42,7 @@ public:
 	void SetMovableArea(Rect area) { movableArea_ = area; }
 
 private:
+
 	Vector3 introMoveStart_ = {};
 	Vector3 introMoveEnd_ = {};
 	float introMoveTime_ = 0.0f;
@@ -51,7 +52,8 @@ private:
 
 	Player* target_ = nullptr;
 
-	Vector3 targetOffset_ = {0, 0, -30.0f};
+	//カメラの位置を変更
+	Vector3 targetOffset_ = {0, 0, -25.0f};
 
 	// カメラ移動範囲
 	Rect movableArea_ = {0, 100, 0, 100};

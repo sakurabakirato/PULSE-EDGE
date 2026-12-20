@@ -13,7 +13,15 @@ void Boss::Initialize(Model* model, Model* bulletModel, Camera* camera, MapChipF
 	assert(bulletModel);
 	assert(player);
 
-	for(auto& edge:outline_) edge.Initialize(); warpCore_.Initialize(); rightPad_=false; secondForm_=false; pattern_=0; warningColor_.Initialize();
+	for (auto& edge : outline_) 
+	{ 
+		edge.Initialize(); 
+	}
+    warpCore_.Initialize();
+    rightPad_ = false;
+    secondForm_ = false;
+    pattern_ = 0;
+    warningColor_.Initialize();
     overdrive_ = diveNext_ = false;
     model_ = model;
 	camera_ = camera;
@@ -24,7 +32,6 @@ void Boss::Initialize(Model* model, Model* bulletModel, Camera* camera, MapChipF
 	worldTransform_.Initialize();
 	renderTransform_.Initialize();
 	bodyColor_.Initialize();
-	hitReactionTimer_ = 0.0f;
 	empoweredHit_ = false;
 	hp_ = kMaxHp;
 	isDead = false;
@@ -69,8 +76,14 @@ void Boss::Initialize(Model* model, Model* bulletModel, Camera* camera, MapChipF
 	introPoseActive_ = false;
 	introPoseTime_ = 0.0f;
 	introShockVisible_.fill(false);
-	for (auto& transform : introShockTransforms_) { transform.Initialize(); }
-	for (auto& color : introShockColors_) { color.Initialize(); }
+	for (auto& transform : introShockTransforms_) 
+	{ 
+		transform.Initialize(); 
+	}
+	for (auto& color : introShockColors_) 
+	{ 
+		color.Initialize(); 
+	}
 	// 待機中も最初のフレームから正しい位置で描画する。
 	UpdateIntroMatrix();
 	
@@ -78,13 +91,10 @@ void Boss::Initialize(Model* model, Model* bulletModel, Camera* camera, MapChipF
 	movedLast_ = false;
 	shotCount_ = 0;
 
-	behavior = Behavior::kWalk;
-	behaviorRequest = Behavior::kUnknown;
 	isCollisionDisabled = false;
 
 	state_.reset();
 	nextState_.reset();
-	useLegacyActionRequested_ = false;
 
 	ChangeAction(Action::kChoose);
 	ApplyRequestedState();
@@ -294,240 +304,81 @@ void Boss::Attack()
 
 }
 
+// 行動IDに対応する状態を生成して予約する。行動の選択判断は各状態が担当する。
 void Boss::ChangeAction(Action next)
 {
-	switch (next)
-	{
-	case Action::kChoose:
-		RequestState(std::make_unique<BossChooseState>());
-		return;
-
-	case Action::kApproach:
-		RequestState(std::make_unique<BossApproachState>());
-		return;
-
-	case Action::kComboReady:
-		RequestState(std::make_unique<BossComboReadyState>());
-		return;
-
-	case Action::kComboStrike:
-		RequestState(std::make_unique<BossComboStrikeState>());
-		return;
-
-	case Action::kComboGap:
-		RequestState(std::make_unique<BossComboGapState>());
-		return;
-
-	case Action::kRecovery:
-		RequestState(std::make_unique<BossRecoveryState>());
-		return;
-
-	default:
+    // 被弾処理から形態移行を予約した直後も、追加被弾を防ぐためIDを同期する。
+    action_ = next;
+    switch (next)
+    {
+    case Action::kChoose: 
+		RequestState(std::make_unique<BossChooseState>()); 
 		break;
-	}
+    case Action::kApproach: 
+		RequestState(std::make_unique<BossApproachState>()); 
+		break;
+    case Action::kComboReady: 
+		RequestState(std::make_unique<BossComboReadyState>()); 
+		break;
+    case Action::kComboStrike: 
+		RequestState(std::make_unique<BossComboStrikeState>()); 
+		break;
+    case Action::kComboGap: 
+		RequestState(std::make_unique<BossComboGapState>()); 
+		break;
+    case Action::kRecovery: 
+		RequestState(std::make_unique<BossRecoveryState>()); 
+		break;
+    case Action::kRetreat: 
+		RequestState(std::make_unique<BossRetreatState>()); 
+		break;
+    case Action::kAim: 
+		RequestState(std::make_unique<BossAimState>()); 
+		break;
+    case Action::kBurst: 
+		RequestState(std::make_unique<BossBurstState>()); 
+		break;
+    case Action::kWarpAim: 
+		RequestState(std::make_unique<BossWarpAimState>()); 
+		break;
+    case Action::kWarpFire: 
+		RequestState(std::make_unique<BossWarpFireState>()); 
+		break;
+    case Action::kPhaseShift: 
+		RequestState(std::make_unique<BossPhaseShiftState>()); 
+		break;
+    case Action::kDive: 
+		RequestState(std::make_unique<BossDiveState>()); 
+		break;
+    case Action::kMove: 
+		RequestState(std::make_unique<BossMoveState>()); 
+		break;
+    case Action::kShootReady: 
+		RequestState(std::make_unique<BossShootReadyState>()); 
+		break;
+    case Action::kDashReady: 
+		RequestState(std::make_unique<BossDashReadyState>()); 
+		break;
+    case Action::kDash: 
+		RequestState(std::make_unique<BossDashState>()); 
+		break;
 
-	// 未移行の行動は、旧方式へ切り替える
-	nextState_.reset();
-	useLegacyActionRequested_ = true;
-
-
-	action_ = next;
-	actionTimer_ = 0.0f;
-	velocity_ = {};
-
-	// 1撃目・2撃目・3撃目それぞれの開始時にリセット
-	if (action_ == Action::kComboStrike)
-	{
-		previousX_=worldTransform_.translation_.x; comboContactResolved_ = false;
-	}
-
-	// 予備動作に入った瞬間だけ、突進方向を決める
-	if (action_ == Action::kDashReady)
-	{
-		const Vector3 playerPosition =
-			player_->GetWorldPosition();
-
-		dashDirectionX_ =
-			playerPosition.x >= worldTransform_.translation_.x
-			? 1.0f
-			: -1.0f;
-
-		// プレイヤー側を向く
-		worldTransform_.rotation_.y =
-			dashDirectionX_ > 0.0f
-			? std::numbers::pi_v<float> / 2.0f
-			: std::numbers::pi_v<float> *3.0f / 2.0f;
-	}
+    }
 }
 
+// 行動を二重更新せず、現在の状態のUpdateだけを1フレームに1回呼ぶ。
 void Boss::UpdateAction()
 {
-
-	// 初期化時や被弾時に予約された変更を反映
-	ApplyRequestedState();
-
-	dashCooldown_ = (std::max)(0.0f, dashCooldown_ - kDeltaTime);
-
-	// 移行済みの行動は、状態クラスで更新する
-	if (state_)
-	{
-		state_->Update(*this);
-		ApplyRequestedState();
-		return;
+    ApplyRequestedState();
+    dashCooldown_ = (std::max)(0.0f, dashCooldown_ - kDeltaTime);
+    if (state_) 
+	{ 
+		state_->Update(*this); 
 	}
-
-	// 未移行の行動は、既存処理で更新する
-	actionTimer_ += kDeltaTime;
-
-	dashCooldown_ = (std::max)(0.0f, dashCooldown_ - kDeltaTime);
-
-	switch (action_)
-	{
-	case Action::kWarpAim: 
-	case Action::kWarpFire: 
-		UpdateWarp(); 
-		break;
-    case Action::kRetreat:
-	{
-        float t=(std::min)(1.f,actionTimer_/.23f);
-        auto& p=worldTransform_.translation_;
-		p.x = start_.x + (retreat_.x - start_.x) * t; p.y = start_.y + (retreat_.y - start_.y) * t + std::sin(t * 3.14159f);
-
-        if(t>=1.f)
-		{
-			LockTarget(); ChangeAction(Action::kAim);
-		} 
-		break;
-	}
-    case Action::kAim:
-        if(actionTimer_ >= (secondForm_?.42f:.55f))
-		{
-			ChangeAction(Action::kBurst);comboContactResolved_=false;
-		}
-		break;
-    case Action::kBurst:
-        if(actionTimer_>=.16f)ChangeAction(Action::kRecovery); 
-		break;
-    case Action::kPhaseShift:
-        if(UpdateIntroPose())
-		{ 
-			secondForm_=true; hp_=kMaxHp; 
-			if(phaseFx_) phaseFx_->Emit(DeathParticles::Effect::Release,worldTransform_.translation_); 
-			overdrive_=true; 
-			pattern_=0; 
-			ChangeAction(Action::kChoose); 
-		}
-        break;
-    case Action::kDive:
-	{
-		auto& p = worldTransform_.translation_;
-		float t = (std::min)(1.f, actionTimer_ / .55f);
-		p.x = start_.x + (target_.x - start_.x) * t;
-		float peak = (std::max)(start_.y, target_.y) + 3.f;
-		p.y = start_.y + (peak - start_.y) * t;
-        if(actionTimer_>.75f)
-		{
-			float v = (std::min)(1.f, (actionTimer_ - .75f) / .2f); p.y = peak + (target_.y - peak) * v * v;
-		}
-        if(actionTimer_>=.96f)
-		{
-            for(int sign : {-1,1})
-			{ 
-				bullets_.emplace_back();
-				auto& w = bullets_.back();
-				w.worldTransform.Initialize();
-				w.worldTransform.translation_ = p;
-				w.worldTransform.scale_ = { .45f,.24f,.25f };
-				w.velocity.x = sign * .18f;
-			}
-            ChangeAction(Action::kRecovery);
-        }
-        break;
-	}
-    case Action::kChoose:
-		ChooseAction();
-		break;
-
-	case Action::kMove:
-		UpdateMove();
-		break;
-
-	case Action::kShootReady:
-		if (actionTimer_ >= 0.6f)
-		{
-			Attack();
-			ChangeAction(Action::kRecovery);
-		}
-		break;
-
-	case Action::kDashReady:
-		UpdateDashReady();
-		break;
-
-	case Action::kDash:
-		UpdateDash();
-		break;
-
-	case Action::kRecovery:
-		UpdateRecovery();
-		break;
-	case Action::kApproach:
-		UpdateApproach();
-		break;
-
-	case Action::kComboReady:
-		UpdateComboReady();
-		break;
-
-	case Action::kComboStrike:
-		UpdateComboStrike();
-		break;
-
-	case Action::kComboGap:
-		UpdateComboGap();
-		break;
-	}
-
-	ApplyRequestedState();
-
+    // 実行中の状態を破棄しないよう、Updateが戻ってから遷移する。
+    ApplyRequestedState();
 }
 
-void Boss::UpdateDashReady()
-{
-	// この段階では移動しない。
-    // 構える姿勢などの表示演出も、後でここに対応させる。
-
-	if (actionTimer_ >= kDashReadyTime)
-	{
-		ChangeAction(Action::kDash);
-	}
-}
-
-void Boss::UpdateDash()
-{
-	const float moveX =
-		dashDirectionX_ * kDashSpeed * kDeltaTime;
-
-	worldTransform_.translation_.x += moveX;
-
-	// 実装時はここに壁との衝突判定が必要。
-	// 壁に当たったら位置を補正し、
-	// ChangeAction(Action::kRecovery)で突進を終了する。
-
-	if (actionTimer_ >= kDashTime)
-	{
-		ChangeAction(Action::kRecovery);
-	}
-}
-
-void Boss::UpdateRecovery()
-{
-	if (actionTimer_ >= kRecoveryTime)
-	{
-		// 突進を繰り返すのではなく、状況を再確認
-		ChangeAction(Action::kChoose);
-	}
-}
 
 void Boss::Update() 
 {
@@ -541,41 +392,11 @@ void Boss::Update()
 	// 被弾演出の時間を更新
 	UpdateHitReaction();
 
-	// 振る舞いの変更
-	if (behaviorRequest != Behavior::kUnknown)
-	{
-		behavior = behaviorRequest;
-
-		switch (behavior)
-		{
-		case Behavior::kDefeated:
-			counter = 0.0f;
-			break;
-
-		default:
-			break;
-		}
-
-		behaviorRequest = Behavior::kUnknown;
-	}
-
-	switch (behavior)
-	{
-	case Behavior::kWalk:
-
-		UpdateAction();
-        if(ShowRange()) UpdateWarning();
-
-		break;
-	case Behavior::kDefeated:
-		counter += 1.0f / 60.0f;
-		worldTransform_.rotation_.y += 0.3f;
-
-		if (counter >= kDefeatedTime)
-		{
-			isDead = true;
-		}
-		break;
+    // 現在の状態だけを更新し、予約した遷移を安全な位置で適用する。
+    UpdateAction();
+    if (ShowRange()) 
+	{ 
+		UpdateWarning(); 
 	}
 
 	// 移動結果を当たり判定用の行列へ反映
@@ -590,8 +411,7 @@ void Boss::Update()
 	UpdateRenderTransform();
 
 	// ボスの弾を更新
-	for (auto bulletIterator = bullets_.begin();
-		bulletIterator != bullets_.end();)
+	for (auto bulletIterator = bullets_.begin();bulletIterator != bullets_.end();)
 	{
 		Bullet& bullet = *bulletIterator;
 
@@ -862,7 +682,6 @@ void Boss::OnDamage(int amount, bool empowered)
 			return;
         }
         isDead = true;
-		hitReactionTimer_ = 0.0f;
 		bullets_.clear();
 	}
 	else
@@ -875,46 +694,29 @@ void Boss::OnDamage(int amount, bool empowered)
 	UpdateRenderTransform();
 }
 
+// 次の状態を予約する。この関数の中では現在の状態を削除しない。
 void Boss::RequestState(std::unique_ptr<IBossState> nextState)
 {
-
-	useLegacyActionRequested_ = false;
-	nextState_ = std::move(nextState);
-
+    nextState_ = std::move(nextState);
 }
 
+// 旧状態の終了→新状態の開始の順で、予約済みの状態変更を適用する。
 void Boss::ApplyRequestedState()
 {
-	if (useLegacyActionRequested_)
-	{
-		if (state_)
-		{
-			state_->Exit(*this);
-		}
-
-		state_.reset();
-		useLegacyActionRequested_ = false;
-		return;
-	}
-
-	if (nextState_)
-	{
-		if (state_)
-		{
-			state_->Exit(*this);
-		}
-
-		state_ = std::move(nextState_);
-		state_->Enter(*this);
-	}
+    if (!nextState_) { return; }
+    if (state_) { state_->Exit(*this); }
+    state_ = std::move(nextState_);
+    state_->Enter(*this);
 }
 
+// 連続攻撃の一撃開始時に、判定の基準位置と命中済みフラグを初期化する。
 void Boss::BeginComboStrike()
 {
 	previousX_ = worldTransform_.translation_.x;
 	comboContactResolved_ = false;
 }
 
+// 連続攻撃の座標だけを更新する。終了時刻と次の状態は状態クラスが決める。
 void Boss::MoveComboStrike(float elapsed)
 {
 	auto& position = worldTransform_.translation_;
@@ -929,12 +731,14 @@ void Boss::MoveComboStrike(float elapsed)
 	position.y = start_.y + (target_.y - start_.y) * t;
 }
 
+// 次の一撃の番号へ進め、現在のプレイヤーを狙い直す。
 void Boss::PrepareNextComboStrike()
 {
 	++comboIndex_;
 	LockTarget();
 }
 
+// 行動選択時の高さから、対象の足場の高さへ補間する。
 void Boss::MoveApproach(float elapsed)
 {
 	auto& position = worldTransform_.translation_;
@@ -944,55 +748,95 @@ void Boss::MoveApproach(float elapsed)
 	position.y = start_.y + (target_.y - start_.y) * t;
 }
 
+// 接近終了時に、構えに使う狙いと方向を再取得する。
 void Boss::PrepareComboReady()
 {
 	LockTarget();
 }
 
 
-
+// 行動選択状態に入った際、当たり判定・描画用の行動IDを同期する。
 void Boss::EnterChooseState()
 {
-	action_ = Action::kChoose;
-	actionTimer_ = 0.0f;
-	velocity_ = {};
+    ActivateAction(Action::kChoose);
 }
 
+// 接近状態に入った際、当たり判定・描画用の行動IDを同期する。
 void Boss::EnterApproachState()
 {
-	action_ = Action::kApproach;
-	actionTimer_ = 0.0f;
-	velocity_ = {};
+    ActivateAction(Action::kApproach);
 }
 
+// 連続攻撃の構え状態に入った際、当たり判定・描画用の行動IDを同期する。
 void Boss::EnterComboReadyState()
 {
-	action_ = Action::kComboReady;
-	actionTimer_ = 0.0f;
-	velocity_ = {};
+    ActivateAction(Action::kComboReady);
 }
 
+// 連続攻撃状態に入った際、当たり判定・描画用の行動IDを同期する。
 void Boss::EnterComboStrikeState()
 {
-	action_ = Action::kComboStrike;
-	actionTimer_ = 0.0f;
-	velocity_ = {};
-
-	BeginComboStrike();
+    ActivateAction(Action::kComboStrike);
+    BeginComboStrike();
 }
 
+// 連続攻撃の間隔状態に入った際、当たり判定・描画用の行動IDを同期する。
 void Boss::EnterComboGapState()
 {
-	action_ = Action::kComboGap;
-	actionTimer_ = 0.0f;
-	velocity_ = {};
+    ActivateAction(Action::kComboGap);
 }
 
+// 後隙状態に入った際、当たり判定・描画用の行動IDを同期する。
 void Boss::EnterRecoveryState()
 {
-	action_ = Action::kRecovery;
-	actionTimer_ = 0.0f;
-	velocity_ = {};
+    ActivateAction(Action::kRecovery);
+}
+
+// HPから強化状態を更新し、狙いを準備して行動順を返す。
+unsigned Boss::PrepareActionSelection()
+{
+	if (hp_ * 2 <= kMaxHp)
+	{
+		overdrive_ = true;
+	}
+
+	LockTarget();
+
+	// 行動の順番を取得して、次へ進める
+	return pattern_++ % (secondForm_ ? 6u : 2u);
+}
+
+// 近接攻撃を一撃目から始める準備をする。
+void Boss::PrepareApproach()
+{
+	comboIndex_ = 0;
+}
+
+// プレイヤーから距離を取る退避地点を決め、離脱状態を予約する。
+void Boss::RequestRetreatAction()
+{
+	// プレイヤーから遠い側の地点を選ぶ
+	retreat_ = std::abs(target_.x - movePositions_[1].x) > std::abs(target_.x - movePositions_[2].x) ? movePositions_[1] : movePositions_[2];
+
+	// カメラから離れすぎないよう距離を制限
+	retreat_.x = target_.x + (std::clamp)(retreat_.x - target_.x, -7.0f, 7.0f);
+
+	retreat_.y = target_.y + 2.0f;
+
+	ChangeAction(Action::kRetreat);
+}
+
+// 落下攻撃への状態変更を予約する。
+void Boss::RequestDiveAction()
+{
+	ChangeAction(Action::kDive);
+}
+
+// ワープ位置と攻撃種類を準備し、予告状態への変更を予約する。
+void Boss::RequestWarpAction(bool pillar)
+{
+    BeginWarp(pillar ? WarpArt::Pillar : WarpArt::Lane);
+    ChangeAction(Action::kWarpAim);
 }
 
 
@@ -1204,7 +1048,6 @@ bool Boss::IsVulnerable() const
 {
 	return !IsDead() &&
 		!introPoseActive_ &&
-		behavior == Behavior::kWalk &&
 		action_ == Action::kRecovery;
 }
 
@@ -1216,30 +1059,12 @@ bool Boss::IsAttack()
 }
 
 /////////////////////////////////////////////ボスの動き////////////////////////////////////////////////////
-void Boss::ChooseAction()
-{
-	if(hp_*2<=kMaxHp) overdrive_=true;
-    LockTarget();
-    unsigned step=pattern_++ % (secondForm_?6u:2u);
-    if(secondForm_ && (step==0 || step==4)){BeginWarp(step==0?WarpArt::Lane:WarpArt::Pillar);return;}
-    if(overdrive_ && step==1){
-        retreat_=std::abs(target_.x-movePositions_[1].x)>std::abs(target_.x-movePositions_[2].x)?movePositions_[1]:movePositions_[2];
-        // Use the designated side, but stay within camera distance of the target.
-        retreat_.x=target_.x+(std::clamp)(retreat_.x-target_.x,-7.f,7.f);
-        retreat_.y=target_.y+2.f;
-        ChangeAction(Action::kRetreat); return;
-    }
-    if(secondForm_ && step==2){ ChangeAction(Action::kDive);return; }
-    comboIndex_ = 0;
-    ChangeAction(Action::kApproach);
-}
 
-// Alternate the two elevated firing positions. Lock each warning once.
 void Boss::BeginWarp(WarpArt art){
     warpArt_=art; volley_=0;
     rightPad_=!rightPad_;
     worldTransform_.translation_=movePositions_[rightPad_?3:0];
-    AimWarp();
+
 }
 void Boss::AimWarp(){
     auto b=worldTransform_.translation_;
@@ -1256,75 +1081,22 @@ void Boss::AimWarp(){
         warpArea_={{x-1.65f,mapChipField_->GetRectByIndex(0,mapChipField_->GetNumBlockVirtical()-1).bottom,b.z-.6f},
                    {x+1.65f,mapChipField_->GetRectByIndex(0,0).top,b.z+.6f}};
     }
-    ChangeAction(Action::kWarpAim);
+
 }
-void Boss::UpdateWarp(){
-    if(action_==Action::kWarpAim){
-        if(actionTimer_ >= (volley_==0?.65f:.46f)){
-            comboContactResolved_=false;ChangeAction(Action::kWarpFire);
-        }
-    }else if(actionTimer_>=.18f){
-        if(++volley_ < (warpArt_==WarpArt::Lane?2:3)){AimWarp();}
-        else ChangeAction(Action::kRecovery);
-    }
-}
-void Boss::UpdateMove()
-{
-	const Vector3 target = movePositions_[movePositionIndex_];
-	const Vector3 b = worldTransform_.translation_;
 
-	const Vector3 d = 
-	{
-		target.x - b.x,
-		target.y - b.y,
-		target.z - b.z
-	};
-
-	const float length =
-		std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
-
-	if (length <= kWalkSpeed)
-	{
-		worldTransform_.translation_ = target;
-		ChangeAction(Action::kChoose);
-		return;
-	}
-
-	velocity_ = 
-	{
-		d.x / length * kWalkSpeed,
-		d.y / length * kWalkSpeed,
-		d.z / length * kWalkSpeed
-	};
-
-	worldTransform_.translation_ += velocity_;
-
-	if (std::abs(d.x) > 0.001f)
-	{
-		isFacingRight_ = d.x > 0.0f;
-
-		worldTransform_.rotation_.y = isFacingRight_
-			? std::numbers::pi_v<float> / 2.0f
-			: std::numbers::pi_v<float> *1.5f;
-	}
-}
 
 //プレイヤーへ接近する
-void Boss::UpdateApproach()
-{
-	auto& pos = worldTransform_.translation_;
-    const float t = (std::min)(1.f, actionTimer_ / .38f);
-    pos.y = start_.y + (target_.y-start_.y)*t;
-    if(t >= 1.f) { LockTarget(); ChangeAction(Action::kComboReady); }
-}
 
-void Boss::LockTarget() {
+
+void Boss::LockTarget() 
+{
     start_ = worldTransform_.translation_;
     target_ = player_->GetWorldPosition();
     const auto col = mapChipField_->GetMapChipIndexSetByPosition(target_).xIndex;
     float floor = -1.e5f;
     if(col < mapChipField_->GetNumBlockHorizontal())
-    for(unsigned y=0;y<mapChipField_->GetNumBlockVirtical();++y){
+    for(unsigned y=0;y<mapChipField_->GetNumBlockVirtical();++y)
+	{
         if(mapChipField_->GetMapChipTypeByIndex(col,y)!=MapChipType::kBlock) continue;
         const float top=mapChipField_->GetRectByIndex(col,y).top;
         if(top<=target_.y+.05f) floor=(std::max)(floor,top);
@@ -1334,15 +1106,21 @@ void Boss::LockTarget() {
     worldTransform_.rotation_.y=comboDirection_*std::numbers::pi_v<float>*.5f;
 }
 
-AABB Boss::BurstBox() const {
-    float w=secondForm_?2.6f:1.6f;
-    return {{target_.x-w,target_.y-.45f,target_.z-.5f},{target_.x+w,target_.y+2.f,target_.z+.5f}};
+AABB Boss::BurstBox() const 
+{
+	float w = secondForm_ ? 2.6f : 1.6f;
+	return
+	{
+		{target_.x - w,target_.y - .45f,target_.z - .5f},{target_.x + w,target_.y + 2.f,target_.z + .5f} 
+	};
 }
-bool Boss::ShowRange() const {
+bool Boss::ShowRange() const 
+{
     return action_==Action::kWarpAim || action_==Action::kWarpFire || action_==Action::kAim || action_==Action::kBurst || action_==Action::kComboReady ||
         action_==Action::kComboGap || action_==Action::kComboStrike || action_==Action::kDive;
 }
-void Boss::UpdateWarning(){
+void Boss::UpdateWarning()
+{
     AABB box=BurstBox();
     if(action_==Action::kWarpAim || action_==Action::kWarpFire) box=warpArea_;
     else if(action_==Action::kComboStrike) box=GetComboAttackAABB();
@@ -1353,46 +1131,43 @@ void Boss::UpdateWarning(){
         box.min.y=(std::min)(start_.y,target_.y)-.7f;box.max.y=(std::max)(start_.y,target_.y)+.7f;
     }
     float x=(box.max.x+box.min.x)*.5f,y=(box.max.y+box.min.y)*.5f;
-    if(action_==Action::kWarpFire){
-        auto& e=warpCore_;e.translation_={x,y,box.min.z};
-        e.scale_={(box.max.x-box.min.x)*.5f,(box.max.y-box.min.y)*.5f,.12f};
-        e.matWorld_=MakeAffineMatrix(e.scale_,e.rotation_,e.translation_);e.TransferMatrix();
-    }
-    warningColor_.SetColor(IsComboAttacking()?Vector4{1,.05f,.12f,1}:Vector4{1,.58f,.08f,1});
-    for(int i=0;i<4;++i){auto& e=outline_[i]; bool horiz=i<2;
-        e.translation_={horiz?x:(i==2?box.min.x:box.max.x),horiz?(i==0?box.min.y:box.max.y):y,box.min.z-.05f};
-        e.scale_={horiz?(box.max.x-box.min.x)*.5f:.04f,horiz?.04f:(box.max.y-box.min.y)*.5f,.04f};
-        e.matWorld_=MakeAffineMatrix(e.scale_,e.rotation_,e.translation_);e.TransferMatrix();}
-}
-void Boss::UpdateComboReady()
-{
-	// この間に発光や構えの演出を入れる
-	if (actionTimer_ >= 0.45f)
+    if(action_==Action::kWarpFire)
 	{
-		ChangeAction(Action::kComboStrike);
+		auto& e = warpCore_;
+		e.translation_ =
+		{
+			x,y,box.min.z
+		};
+		e.scale_ =
+		{
+			(box.max.x - box.min.x) * .5f,(box.max.y - box.min.y) * .5f,.12f
+		};
+		e.matWorld_ = MakeAffineMatrix(e.scale_, e.rotation_, e.translation_);
+		e.TransferMatrix();
+    }
+	warningColor_.SetColor(IsComboAttacking() ? Vector4{ 1,.05f,.12f,1 } : Vector4{ 1,.58f,.08f,1 });
+
+    for(int i=0;i<4;++i)
+	{
+		auto& e = outline_[i]; 
+		bool horiz = i < 2;
+		e.translation_ =
+		{
+			horiz ? x : (i == 2 ? box.min.x : box.max.x),horiz ? (i == 0 ? box.min.y : box.max.y) : y,box.min.z - .05f
+		};
+		e.scale_ =
+		{
+			horiz ? (box.max.x - box.min.x) * .5f : .04f,horiz ? .04f : (box.max.y - box.min.y) * .5f,.04f
+		};
+		e.matWorld_ = MakeAffineMatrix(e.scale_, e.rotation_, e.translation_);
+		e.TransferMatrix();
 	}
 }
 
-void Boss::UpdateComboStrike()
-{
-	auto& p=worldTransform_.translation_;
-    previousX_=p.x;
-    float t=(std::min)(1.f,actionTimer_/(secondForm_?.13f:.18f));
-    float distance=(std::max)(0.f,std::abs(target_.x-start_.x)-.65f);
-    p.x=start_.x+comboDirection_*distance*t;
-    p.y=start_.y+(target_.y-start_.y)*t;
-    if(actionTimer_ >= (secondForm_?.18f:.23f)){
-        if(secondForm_ && comboIndex_==0){++comboIndex_; LockTarget(); ChangeAction(Action::kComboGap);}
-        else ChangeAction(Action::kRecovery);
-    }
-}
-void Boss::UpdateComboGap(){ if(actionTimer_>=.35f) ChangeAction(Action::kComboStrike); }
 
 bool Boss::IsComboAttacking() const
 {
-	return !IsDead() &&
-		!introPoseActive_ &&
-		(action_ == Action::kComboStrike || action_==Action::kBurst || action_==Action::kWarpFire);
+	return !IsDead() && !introPoseActive_ && (action_ == Action::kComboStrike || action_ == Action::kBurst || action_ == Action::kWarpFire);
 }
 
 AABB Boss::GetComboAttackAABB() const
@@ -1408,12 +1183,15 @@ AABB Boss::GetComboAttackAABB() const
 	const float endX = b.x + comboDirection_ * reach;
 
 	AABB box{};
-	box.min = {
+
+	box.min = 
+	{
 		(std::min)(previousX_, endX),
 		b.y - halfHeight,
 		b.z - 0.5f
 	};
-	box.max = {
+	box.max = 
+	{
 		(std::max)(previousX_, endX),
 		b.y + halfHeight,
 		b.z + 0.5f
@@ -1423,12 +1201,10 @@ AABB Boss::GetComboAttackAABB() const
 }
 
 
-
 void Boss::BeginDefeat()
 {
 	defeatVisible_ = true;
 	bullets_.clear();
-	hitReactionTimer_ = 0.0f;
 	UpdateDefeat(0.0f);
 }
 void Boss::UpdateDefeat(float elapsed)
@@ -1452,14 +1228,14 @@ void Boss::UpdateDefeat(float elapsed)
 	// 最初はゆっくり、最後に急激に縮める
 	const float scale = 1.0f - 0.95f * t * t;
 
-	renderTransform_.scale_ = {
+	renderTransform_.scale_ = 
+	{
 		worldTransform_.scale_.x * scale,
 		worldTransform_.scale_.y * scale,
 		worldTransform_.scale_.z * scale
 	};
 
-	renderTransform_.translation_.x +=
-		std::sin(t * 60.0f) * 0.18f * t;
+	renderTransform_.translation_.x += std::sin(t * 60.0f) * 0.18f * t;
 
 	renderTransform_.rotation_.z += t * 0.45f;
 
@@ -1479,4 +1255,146 @@ void Boss::UpdateDefeat(float elapsed)
 		renderTransform_.translation_);
 
 	renderTransform_.TransferMatrix();
+}
+
+// 状態クラスが呼ぶ共通の開始処理。経過時間は各状態自身が管理する。
+void Boss::ActivateAction(Action action)
+{
+    action_ = action;
+    velocity_ = {};
+}
+
+// 離脱中の位置を、選択済みの退避地点へ補間する。
+void Boss::MoveRetreat(float elapsed)
+{
+    const float t = (std::min)(1.0f, elapsed / 0.23f);
+    auto& p = worldTransform_.translation_;
+    p.x = start_.x + (retreat_.x - start_.x) * t;
+	p.y = start_.y + (retreat_.y - start_.y) * t + std::sin(t * 3.14159f);
+}
+
+// 狙いを現在位置に固定し直す。次の状態の判断は呼び出し側で行う。
+void Boss::LockStateTarget() 
+{ 
+	LockTarget(); 
+}
+
+// 同じ一撃を再び判定できるよう、命中済みフラグを解除する。
+void Boss::ResetAttackContact() 
+{ 
+	comboContactResolved_ = false; 
+}
+
+// 現在のプレイヤー位置を使って、ワープ攻撃の予告範囲を固定する。
+void Boss::PrepareWarpAim() 
+{ 
+	AimWarp(); 
+}
+
+// ワープ攻撃の初回・連射時それぞれの予告時間を返す。
+float Boss::GetWarpAimDuration() const 
+{ 
+	return volley_ == 0 ? 0.65f : 0.46f; 
+}
+
+// 現在のワープ攻撃で、さらに次の一射が残っているかを返す。
+bool Boss::HasMoreWarpShots() const 
+{ 
+	return volley_ + 1 < (warpArt_ == WarpArt::Lane ? 2 : 3); 
+}
+
+// 連射の番号を次へ進める。照準の再取得は次の予告状態で行う。
+void Boss::AdvanceWarpShot() 
+{ 
+	++volley_; 
+}
+
+// 形態移行演出が終わった後、第二形態のHPと攻撃順を設定する。
+void Boss::CompletePhaseShift()
+{
+    secondForm_ = true;
+    hp_ = kMaxHp;
+    if (phaseFx_) 
+	{ 
+		phaseFx_->Emit(DeathParticles::Effect::Release, worldTransform_.translation_); 
+	}
+    overdrive_ = true;
+    pattern_ = 0;
+}
+
+// 落下攻撃の上昇・下降位置を、既存の時間配分で計算する。
+void Boss::MoveDive(float elapsed)
+{
+    auto& p = worldTransform_.translation_;
+    const float t = (std::min)(1.0f, elapsed / 0.55f);
+    p.x = start_.x + (target_.x - start_.x) * t;
+    const float peak = (std::max)(start_.y, target_.y) + 3.0f;
+    p.y = start_.y + (peak - start_.y) * t;
+    if (elapsed > 0.75f)
+    {
+        const float v = (std::min)(1.0f, (elapsed - 0.75f) / 0.2f);
+        p.y = peak + (target_.y - peak) * v * v;
+    }
+}
+
+// 着地時、左右へ進む弾を一度だけ生成する。
+void Boss::EmitDiveBullets()
+{
+    for (int sign : {-1, 1})
+    {
+        bullets_.emplace_back();
+        auto& bullet = bullets_.back();
+        bullet.worldTransform.Initialize();
+        bullet.worldTransform.translation_ = worldTransform_.translation_;
+        bullet.worldTransform.scale_ = {0.45f, 0.24f, 0.25f};
+        bullet.velocity.x = sign * 0.18f;
+    }
+}
+
+// 指定地点へ1フレーム分移動し、到着したかを返す。
+bool Boss::MoveToSelectedPosition()
+{
+    const Vector3 target = movePositions_[movePositionIndex_];
+    const Vector3 p = worldTransform_.translation_;
+    const Vector3 d = 
+	{
+		target.x - p.x, target.y - p.y, target.z - p.z
+	};
+    const float length = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+    if (length <= kWalkSpeed)
+    {
+        worldTransform_.translation_ = target;
+        return true;
+    }
+    velocity_ = 
+	{
+		d.x / length * kWalkSpeed, d.y / length * kWalkSpeed, d.z / length * kWalkSpeed
+	};
+    worldTransform_.translation_ += velocity_;
+    if (std::abs(d.x) > 0.001f)
+    {
+        isFacingRight_ = d.x > 0.0f;
+        worldTransform_.rotation_.y = isFacingRight_ ? std::numbers::pi_v<float> / 2.0f : std::numbers::pi_v<float> * 1.5f;
+    }
+    return false;
+}
+
+// 選択済みの弾幕パターンで弾を生成する。
+void Boss::FireSelectedPattern() 
+{ 
+	Attack(); 
+}
+
+// 突進の構え開始時に、方向と向きを固定する。
+void Boss::PrepareDash()
+{
+    const Vector3 p = player_->GetWorldPosition();
+    dashDirectionX_ = p.x >= worldTransform_.translation_.x ? 1.0f : -1.0f;
+    worldTransform_.rotation_.y = dashDirectionX_ > 0.0f ? std::numbers::pi_v<float> / 2.0f : std::numbers::pi_v<float> * 1.5f;
+}
+
+// 固定した方向へ、突進の1フレーム分だけ移動する。
+void Boss::MoveDash() 
+{ 
+	worldTransform_.translation_.x += dashDirectionX_ * kDashSpeed * kDeltaTime; 
 }

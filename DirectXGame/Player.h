@@ -20,9 +20,16 @@ class Boss;
 class Player : public ICharacter
 {
 private:
-    DeathParticles *dodgeFx_=nullptr, *impactFx_=nullptr;
+
+	DeathParticles* dodgeFx_ = nullptr, * impactFx_ = nullptr;
+
 public:
-    void SetCombatParticles(DeathParticles* a, DeathParticles* b){ dodgeFx_=a; impactFx_=b; }
+
+    void SetCombatParticles(DeathParticles* a, DeathParticles* b)
+	{ 
+		dodgeFx_ = a;
+		impactFx_ = b;
+	}
 
 	//デストラクタ
 	~Player() override;
@@ -115,7 +122,7 @@ public:
 	// GameSceneの攻撃判定から呼ぶ。命中済みの同じ攻撃は再適用しない。
 	bool TryHitBoss(Boss* boss);
 
-// ボスはGameSceneが所有。ブリンクの停止位置の計算だけに参照する。
+    // ボスはGameSceneが所有。ブリンクの停止位置の計算だけに参照する。
     void SetBoss(Boss* boss) { boss_ = boss; }
 
 private:
@@ -191,7 +198,26 @@ private:
 	static void UpdateTransform(WorldTransform& transform);
 
 	// ワールド変換データ
-	WorldTransform worldTransform_;
+	// 当たり判定の基準。表示用の関節はこの座標を読むだけ。
+    WorldTransform worldTransform_;
+    static constexpr bool kDrawHumanoid = false;
+    std::array<WorldTransform,10> bodyParts_; // 胴・頭・左右の上腕/前腕・太もも/すね
+    std::array<ObjectColor,3> armor_;
+    float stridePhase_=0.f, lastPoseX_=0.f;
+    void UpdateHumanoidPose();
+    enum class Skill { None, Rise, AirCut, Dive, Landing };
+	Skill skill_ = Skill::None;
+	float skillTime_ = 0, skillBuffer_ = 0, skillDir_ = 1;
+	bool skillHit_ = false, airCutUsed_ = false;
+
+	WorldTransform skillBlade_;
+	WorldTransform landingWaveLeft_;  // 着地点から左へ走る衝撃波
+
+    ObjectColor skillColor_;
+    void BeginSkill(Skill next);
+    void UpdateSkill(float dt);
+    void UpdateSkillBlade();
+    bool SkillPathClear(Vector3 target) const;
 
 	// モデル
 	Model* model_ = nullptr;
@@ -207,7 +233,7 @@ private:
 
 	// 速度制限
 	//  02_05 最高速度
-	static inline const float kLimitRunSpeed = 0.15f;
+	static inline const float kLimitRunSpeed = 0.20f;
 
 	// 旋回開始時の角度
 	float turnFirstRotationY_ = 0.0f;

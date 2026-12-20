@@ -6,9 +6,13 @@
 
 using namespace KamataEngine;
 
-void CameraController::Initialize(Camera* camera) { camera_ = camera; }
+void CameraController::Initialize(Camera* camera) 
+{ 
+	camera_ = camera; 
+}
 
-void CameraController::Updata() {
+void CameraController::Updata() 
+{
 	// 追従対象のワールドトランスフォームを参照
 	const WorldTransform& targetWorldTransform = target_->GetWorldTransform();
 
@@ -40,7 +44,8 @@ void CameraController::Updata() {
 	camera_->UpdateMatrix();
 }
 
-void CameraController::Reset() {
+void CameraController::Reset() 
+{
 
 	const WorldTransform& targetWorldTransform = target_->GetWorldTransform();
 
