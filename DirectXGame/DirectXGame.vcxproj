@@ -233,6 +233,7 @@ xcopy "$(ProjectDir)..\External\KamataEngine\shaders" "$(ProjectDir)Resources\En
     <ClInclude Include="ITitleSceneState.h" />
     <ClInclude Include="MapChipField.h" />
     <ClInclude Include="Math.h" />
+    <ClInclude Include="ObjectPool.h" />
     <ClInclude Include="Player.h" />
     <ClInclude Include="PlayerStates.h" />
     <ClInclude Include="ResultSceneBase.h" />

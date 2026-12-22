@@ -35,7 +35,7 @@ void Boss::Initialize(Model* model, Model* bulletModel, Camera* camera, MapChipF
 	empoweredHit_ = false;
 	hp_ = kMaxHp;
 	isDead = false;
-	bullets_.clear();
+	bullets_.Initialize(kInitialBulletCapacity);
 	worldTransform_.translation_ = position;
 	// 角度調整
 	worldTransform_.rotation_.y = std::numbers::pi_v<float> *3.0f / 2.0f;
@@ -138,10 +138,8 @@ void Boss::Attack()
 						static_cast<float>(bulletCount);
 				}
 
-				bullets_.emplace_back();
-				Bullet& bullet = bullets_.back();
-
-				bullet.worldTransform.Initialize();
+				// 待機中の弾を取得する。初期化済みの描画リソースを使い回す。
+				Bullet& bullet = bullets_.Acquire();
 				bullet.worldTransform.translation_ =
 					bossPosition;
 
@@ -203,10 +201,8 @@ void Boss::Attack()
 
 		for (int i = 0; i < bulletCount; ++i)
 		{
-			bullets_.emplace_back();
-			Bullet& bullet = bullets_.back();
-
-			bullet.worldTransform.Initialize();
+			// 待機中の弾を取得する。初期化済みの描画リソースを使い回す。
+			Bullet& bullet = bullets_.Acquire();
 
 			// ボスより少し上から発射
 			bullet.worldTransform.translation_ =
@@ -261,10 +257,8 @@ void Boss::Attack()
 		{
 			for (int i = 0; i < 5; ++i)
 			{
-				bullets_.emplace_back();
-				Bullet& bullet = bullets_.back();
-
-				bullet.worldTransform.Initialize();
+				// 待機中の弾を取得する。初期化済みの描画リソースを使い回す。
+				Bullet& bullet = bullets_.Acquire();
 
 				bullet.worldTransform.translation_.x =
 					bossPosition.x +
@@ -415,7 +409,7 @@ void Boss::Update()
 	{
 		Bullet& bullet = *bulletIterator;
 
-		bool eraseBullet = false;
+		bool releaseBullet = false;
 
 		// まだ発射時刻になっていない
 		if (bullet.launchDelay > 0.0f)
@@ -611,7 +605,7 @@ void Boss::Update()
 			player_->GetAABB()))
 		{
 			player_->OnBulletCollision();
-			eraseBullet = true;
+			releaseBullet = true;
 		}
 
 		if (bullet.exploding)
@@ -619,7 +613,7 @@ void Boss::Update()
 			// 爆発は0.4秒で終了
 			if (bullet.lifeTimer >= 0.4f)
 			{
-				eraseBullet = true;
+				releaseBullet = true;
 			}
 		} 
 		else
@@ -627,14 +621,15 @@ void Boss::Update()
 			// 通常状態の弾は8秒で消す
 			if (bullet.lifeTimer >= 8.0f)
 			{
-				eraseBullet = true;
+				releaseBullet = true;
 			}
 		}
 
-		if (eraseBullet)
+		// 命中・寿命切れの弾は破棄せず、待機中へ戻す。
+		if (releaseBullet)
 		{
 			bulletIterator =
-				bullets_.erase(bulletIterator);
+				bullets_.Release(bulletIterator);
 		} 
 		else
 		{
@@ -676,13 +671,19 @@ void Boss::OnDamage(int amount, bool empowered)
 		hp_ = 0;
         if(!secondForm_)
 		{
-            bullets_.clear(); hitReactionTimer_=0; BeginIntroPose(); 
-			if(phaseFx_) phaseFx_->Emit(DeathParticles::Effect::Gather,worldTransform_.translation_); 
+            // 形態移行時は全弾を待機中へ戻す。確保済みの枠は残す。
+            bullets_.ReleaseAll();
+            hitReactionTimer_ = 0;
+            BeginIntroPose(); 
+			if (phaseFx_)
+            {
+                phaseFx_->Emit(DeathParticles::Effect::Gather, worldTransform_.translation_);
+            } 
 			ChangeAction(Action::kPhaseShift); 
 			return;
         }
         isDead = true;
-		bullets_.clear();
+		bullets_.ReleaseAll();
 	}
 	else
 	{
@@ -922,8 +923,17 @@ void Boss::Draw()
 		model_->Draw(renderTransform_, *camera_, &bodyColor_);
 	} 
 
-	if(!IsDead() && action_==Action::kWarpFire) bulletModel_->Draw(warpCore_,*camera_,&warningColor_);
-    if(!IsDead() && ShowRange()) for(auto& e:outline_) bulletModel_->Draw(e,*camera_,&warningColor_);
+	if (!IsDead() && action_ == Action::kWarpFire)
+    {
+        bulletModel_->Draw(warpCore_, *camera_, &warningColor_);
+    }
+    if (!IsDead() && ShowRange())
+    {
+        for (auto& edge : outline_)
+        {
+            bulletModel_->Draw(edge, *camera_, &warningColor_);
+        }
+    }
 	for (Bullet& bullet : bullets_)
 	{
 		// 発射時刻になっていない弾は表示しない
@@ -1204,7 +1214,7 @@ AABB Boss::GetComboAttackAABB() const
 void Boss::BeginDefeat()
 {
 	defeatVisible_ = true;
-	bullets_.clear();
+	bullets_.ReleaseAll();
 	UpdateDefeat(0.0f);
 }
 void Boss::UpdateDefeat(float elapsed)
@@ -1342,9 +1352,8 @@ void Boss::EmitDiveBullets()
 {
     for (int sign : {-1, 1})
     {
-        bullets_.emplace_back();
-        auto& bullet = bullets_.back();
-        bullet.worldTransform.Initialize();
+        // 待機中の弾を取得する。初期化済みの描画リソースを使い回す。
+        Bullet& bullet = bullets_.Acquire();
         bullet.worldTransform.translation_ = worldTransform_.translation_;
         bullet.worldTransform.scale_ = {0.45f, 0.24f, 0.25f};
         bullet.velocity.x = sign * 0.18f;

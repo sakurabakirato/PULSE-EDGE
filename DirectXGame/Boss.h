@@ -6,7 +6,7 @@
 #include "Player.h"
 #include "ICharacter.h"
 #include "IBossState.h"
-#include <list>
+#include "ObjectPool.h"
 #include <array>
 #include <memory>
 
@@ -315,12 +315,38 @@ private:
 
 		bool homing = false;
 		bool exploding = false;
+
+        // プールに枠を追加したときだけ、描画用リソースを確保する。
+        void InitializeForPool()
+        {
+            worldTransform.Initialize();
+        }
+
+        // 再発射前に前回の弾の情報を消す。描画用リソースは作り直さない。
+        void ResetForReuse()
+        {
+            worldTransform.translation_ = {};
+            worldTransform.rotation_ = {};
+            worldTransform.scale_ = {1.0f, 1.0f, 1.0f};
+            // 発射待ちから表示へ変わるフレームにも、前回の行列を残さない。
+            worldTransform.matWorld_ = MakeAffineMatrix(
+                worldTransform.scale_, worldTransform.rotation_, worldTransform.translation_);
+            worldTransform.TransferMatrix();
+            velocity = {};
+            lifeTimer = 0.0f;
+            launchDelay = 0.0f;
+            homing = false;
+            exploding = false;
+        }
+
 	};
 
 	Model* bulletModel_ = nullptr;
 	Player* player_ = nullptr;
 
-	std::list<Bullet> bullets_;
+	// 使用中・待機中の弾を保持する。WorldTransformも再利用する。
+	ObjectPool<Bullet> bullets_;
+	static constexpr std::size_t kInitialBulletCapacity = 256;
 
 	// 0 = 円形、1 = ホーミング、2 = 3列攻撃、3 = 狙い撃ち連射
 	int attackType_ = 0;
